@@ -89,16 +89,26 @@ class WalkService : Service(), LocationListener {
             .setContentIntent(open)
             .apply { if (!paused) setUsesChronometer(true).setWhen(since).setShowWhen(true) }
             .apply {
-                // Android 16: als Live-Update oben in der Statusleiste und auf dem Sperrbildschirm, mit der Strecke im Chip.
-                if (Build.VERSION.SDK_INT >= 36) {
-                    setRequestPromotedOngoing(true)
-                    setShortCriticalText(if (paused) L.t("Pause") else WalkText.km(WalkRecorder.meters) + " km")
+                // Android 16.1: als Live-Update oben in der Statusleiste und auf dem Sperrbildschirm, mit der Strecke im Chip.
+                // Die Aufrufe gibt es erst ab 36.1 – auf 16.0 (SDK_INT ebenfalls 36) stürzte die App beim Start der Runde ab,
+                // und weil eine laufende Runde beim Start wieder aufgenommen wird, danach bei jedem Start. Deshalb die volle
+                // Version prüfen und notfalls ohne Live-Update weiter: Die Runde ist wichtiger als der Chip.
+                if (supportsLiveUpdate()) {
+                    try {
+                        setRequestPromotedOngoing(true)
+                        setShortCriticalText(if (paused) L.t("Pause") else WalkText.km(WalkRecorder.meters) + " km")
+                    } catch (_: LinkageError) {
+                    }
                 }
             }
             .build()
     }
 
     companion object {
+        /** Live-Updates (promoted ongoing) gibt es ab Android 16.1 (API 36.1), nicht schon ab 16.0. */
+        fun supportsLiveUpdate(sdk: Int = Build.VERSION.SDK_INT, sdkFull: Int = if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else 0): Boolean =
+            sdk > 36 || (sdk == 36 && sdkFull >= Build.VERSION_CODES_FULL.BAKLAVA_1)
+
         private const val CHANNEL = "runde"
         private const val ID = 7
 

@@ -21,8 +21,8 @@ android {
         applicationId = "app.thisdog"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.10"
+        versionCode = 23
+        versionName = "1.22"
     }
     buildFeatures { compose = true; buildConfig = true }
     signingConfigs {
@@ -38,11 +38,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else {
-                // quiet statt warn: auch mit `gradlew -q` sichtbar.
-                logger.quiet("WARNUNG: Keine Release-Signatur gefunden ($signingFile). Der Release-Build wird mit dem DEBUG-Schlüssel signiert – nicht verteilen.")
-                signingConfigs.getByName("debug")
-            }
+            // Ohne Release-Schlüssel kein Release-Bau: Früher wurde dann mit dem Debug-Schlüssel signiert – und dem vertraute
+            // assetlinks.json (Anmelde- und Einladungslinks). Der Bau bricht beim Packen ab (siehe unten).
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
@@ -68,8 +66,17 @@ dependencies {
     // Food-Check: Strichcode und Bilderkennung, beide mit Modell in der App (kein Google-Dienst, nichts verlässt das Telefon).
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:image-labeling:17.0.9")
+    // Sicherung der Sitzung, die eine Neuinstallation übersteht (nur auf dem Gerät, keine Cloud). Ohne Google-Dienste: ohne Sicherung.
+    implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.5.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+}
+
+// Release ohne Signaturdatei: abbrechen statt still mit dem Debug-Schlüssel zu signieren (S-11).
+tasks.configureEach {
+    if (name.startsWith("package") && name.endsWith("Release") || name.startsWith("bundle") && name.endsWith("Release")) doFirst {
+        if (!hasReleaseKey) throw GradleException("Keine Release-Signatur gefunden ($signingFile). Release-Bau abgebrochen.")
+    }
 }

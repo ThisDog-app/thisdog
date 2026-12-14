@@ -31,8 +31,10 @@ return [
 
 	// Adresse der App. Steht im Anmeldelink, der per Mail verschickt wird.
 	// Leer lassen: Dann wird der Hostname der Anfrage benutzt – hinter einem
-	// Proxy ist das nicht immer die Adresse, unter der Besucher ankommen.
+	// Proxy ist das nicht immer die Adresse, unter der Besucher:innen ankommen.
 	'APP_URL' => 'https://example.org',
+	// Zeitzone für Tage und Uhrzeiten (Laufzeiten, Betreuung, Mails). Ohne Angabe Europe/Berlin.
+	'TIMEZONE' => 'Europe/Berlin',
 
 	// Postfach für die Anmeldemails. Gewöhnliches SMTP mit STARTTLS.
 	// Benutzername ist die volle Adresse, das Passwort das des Postfachs.
@@ -42,7 +44,7 @@ return [
 	'SMTP_PASS' => '',
 
 	// Absender. Sollte zum Postfach oben passen, sonst weisen viele
-	// Empfänger die Nachricht ab.
+	// Empfangsserver die Nachricht ab.
 	'MAIL_FROM' => 'app@example.org',
 	'MAIL_FROM_NAME' => 'ThisDog',
 
@@ -84,4 +86,15 @@ return [
 	'STRIPE_WEBHOOK_SECRET' => '',
 	'SPONSOR_PRICE_CENTS' => 2900,      // Preis je Gegend und Monat in Cent
 	'STRIPE_AUTOMATIC_TAX' => false,    // true, wenn Stripe Tax eingerichtet ist
+
+	// Steht ein eigener Proxy vor dem Server, sieht PHP für alle Besucher:innen dieselbe Adresse – dann sperrten die Grenzen
+	// alle zugleich. Hier die Adresse(n) des Proxys eintragen; gezählt wird dann die letzte in X-Forwarded-For.
+	'TRUSTED_PROXIES' => [],
+	// Nur zum Entwickeln: Anfragen von http://localhost:* als eigene Herkunft gelten lassen, auch auf dem Server.
+	'DEV_ORIGINS' => false,
+	// Speicher je Rudel (MB) und Tagesgrenzen über alle Besucher:innen für die Fremddienste (Kosten, Sperren der Server-IP).
+	'PACK_QUOTA_MB' => 200,
+	'VISION_DAY_LIMIT' => 2000,
+	'OVERPASS_DAY_LIMIT' => 1500,
+	'ROUTER_DAY_LIMIT' => 3000,
 ];

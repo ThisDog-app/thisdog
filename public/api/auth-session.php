@@ -12,7 +12,8 @@ require_once __DIR__ . '/lib-db.php';
 
 const SESSION_COOKIE = 'stella_session';
 const SESSION_TTL = 15552000;      // 180 Tage
-const SESSION_REFRESH = 604800;    // wöchentlich verlängern
+const SESSION_REFRESH = 604800;    // wöchentlich verlängern (Ablauf und Cookie)
+const ACTIVITY_INTERVAL = 900;     // „zuletzt aktiv“ alle 15 Minuten
 
 /** Die Sitzung hinter dem Cookie, oder null. */
 function current_session(PDO $pdo): ?array
@@ -29,6 +30,8 @@ function current_session(PDO $pdo): ?array
 	$row = $stmt->fetch();
 
 	if (!$row || (int) $row['expires_at'] < time()) return null;
+	// Jede Anfrage zählt als Aktivität – nicht nur „bin ich angemeldet?“ beim Start der App.
+	touch_session($pdo, $row, $secret);
 	return $row;
 }
 
@@ -44,13 +47,30 @@ function start_session(PDO $pdo, int $accountId): void
 	]);
 
 	set_session_cookie($secret, $now + SESSION_TTL);
+	$pdo->prepare('UPDATE accounts SET last_seen_at = ? WHERE id = ?')->execute([$now, $accountId]);
 }
 
-function end_session(PDO $pdo): void
+/**
+ * Beendet die Sitzung dieses Geräts. Gerätekennungen für Mitteilungen, die unter ihr registriert wurden, gehen mit –
+ * sonst zeigte ein abgemeldetes (verkauftes, verliehenes) Telefon weiter alles aus dem Rudel an, bis hin zu „wird
+ * vermisst, zuletzt gesehen …“ (SRV-12). `$everywhere`: alle Sitzungen des Kontos.
+ */
+function end_session(PDO $pdo, bool $everywhere = false): void
 {
 	$secret = (string) ($_COOKIE[SESSION_COOKIE] ?? '');
 	if ($secret !== '') {
-		$pdo->prepare('DELETE FROM sessions WHERE token_hash = ?')->execute([secret_hash($secret)]);
+		$hash = secret_hash($secret);
+		if ($everywhere) {
+			$s = $pdo->prepare('SELECT account_id FROM sessions WHERE token_hash = ?');
+			$s->execute([$hash]);
+			$account = $s->fetchColumn();
+			if ($account !== false) {
+				$pdo->prepare('DELETE FROM push_devices WHERE account_id = ?')->execute([(int) $account]);
+				$pdo->prepare('DELETE FROM sessions WHERE account_id = ?')->execute([(int) $account]);
+			}
+		}
+		$pdo->prepare('DELETE FROM push_devices WHERE session_hash = ?')->execute([$hash]);
+		$pdo->prepare('DELETE FROM sessions WHERE token_hash = ?')->execute([$hash]);
 	}
 	set_session_cookie('', time() - 3600);
 }
@@ -67,18 +87,24 @@ function set_session_cookie(string $value, int $expires): void
 }
 
 /**
- * Hält eine benutzte Sitzung am Leben.
- * Höchstens wöchentlich, damit nicht jeder Aufruf schreibt.
+ * Hält eine benutzte Sitzung am Leben und hält fest, wann jemand zuletzt aktiv war.
+ *
+ * „Zuletzt aktiv“ höchstens alle 15 Minuten – genau genug, um im Rudel ein verwaistes Konto zu erkennen, ohne dass
+ * jeder Aufruf schreibt. Der Ablauf rückt höchstens wöchentlich nach vorn, und dann bekommt auch das Gerät ein
+ * erneuertes Cookie: Sonst liefe das Cookie 180 Tage nach der Anmeldung ab, wie oft die App auch benutzt wurde.
+ * `$secret`: das Geheimnis aus dem Cookie (nur dafür, es neu zu setzen).
  */
-function touch_session(PDO $pdo, array $session): void
+function touch_session(PDO $pdo, array $session, ?string $secret = null): void
 {
 	$now = time();
-	if ($now - (int) $session['last_seen_at'] <= SESSION_REFRESH) return;
-
-	$pdo->prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?')
-		->execute([$now, $now + SESSION_TTL, $session['token_hash']]);
-	$pdo->prepare('UPDATE accounts SET last_seen_at = ? WHERE id = ?')
-		->execute([$now, (int) $session['account_id']]);
+	if ($now - (int) $session['last_seen_at'] >= ACTIVITY_INTERVAL) {
+		$pdo->prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?')->execute([$now, $session['token_hash']]);
+		$pdo->prepare('UPDATE accounts SET last_seen_at = ? WHERE id = ?')->execute([$now, (int) $session['account_id']]);
+	}
+	if ((int) $session['expires_at'] - $now < SESSION_TTL - SESSION_REFRESH) {
+		$pdo->prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?')->execute([$now + SESSION_TTL, $session['token_hash']]);
+		if ($secret !== null && !headers_sent()) set_session_cookie($secret, $now + SESSION_TTL);
+	}
 }
 
 function is_https(): bool

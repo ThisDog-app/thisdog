@@ -4,7 +4,9 @@ import WatchConnectivity
 /// Die Verbindung zur Watch: schickt den Stand einer Runde vom iPhone, nimmt Befehle und fertige Runden an.
 @MainActor
 final class WatchBridge: NSObject {
-    private var store: DogStore?
+    private var dogs: Dogs?
+    /// Der gewählte Hund: Name, Fälligkeiten und neue Runden gehören ihm; die Runden der Woche zählen alle Hunde.
+    private var store: DogStore? { dogs?.active }
     private var recorder: WalkRecorder?
     private var heat: HeatService?
     private var expiry: Task<Void, Never>?
@@ -14,9 +16,9 @@ final class WatchBridge: NSObject {
     /// Der letzte Stand einer Runde auf der Watch – fürs Nachholen der Live-Aktivität im Vordergrund.
     private var lastWatch: Data?
 
-    func connect(store: DogStore, recorder: WalkRecorder, heat: HeatService) {
+    func connect(dogs: Dogs, recorder: WalkRecorder, heat: HeatService) {
         guard WCSession.isSupported() else { return }
-        self.store = store
+        self.dogs = dogs
         self.recorder = recorder
         self.heat = heat
         recorder.onChange = { [weak self] in self?.send() }
@@ -82,12 +84,12 @@ final class WatchBridge: NSObject {
         guard let store else { return nil }
         let today = Day(date: now)
         let monday = today.adding(days: -today.weekdayFromMonday)
-        let week = store.walks.filter { $0.day >= monday }
+        let week = (dogs?.walks ?? store.walks).filter { $0.day >= monday }
         var d = WatchLink.Digest()
         d.dogName = store.profile.name
         d.weekMeters = week.reduce(0) { $0 + $1.meters }
         d.weekWalks = week.count
-        d.recent = store.walks.sorted { $0.start > $1.start }.prefix(5)
+        d.recent = (dogs?.walks ?? store.walks).sorted { $0.start > $1.start }.prefix(5)
             .map { .init(start: $0.startDate, meters: $0.meters, seconds: $0.seconds) }
         d.places = PlaceFinder.lastFound.prefix(8).map { .init(id: $0.id, name: $0.name, kind: $0.label, lat: $0.lat, lon: $0.lon) }
         d.dues = store.dues.filter { today.days(until: $0.due) <= 30 && today.days(until: $0.due) >= -60 }.prefix(4)
@@ -102,7 +104,7 @@ final class WatchBridge: NSObject {
     }
 
     private func markDone(_ id: String) {
-        guard let store, store.markDone(id) else { return }
+        guard let dogs, dogs.markDone(id) else { return }
         send()
     }
 
@@ -119,7 +121,8 @@ final class WatchBridge: NSObject {
         case .pause: recorder.pause()
         case .resume: recorder.resume()
         case .discard: recorder.discard()
-        case .finish: if let walk = recorder.finish() { store?.save(walk) }
+        // Wie beim Abschließen auf dem iPhone: bei jedem Hund aus „Wer kommt mit?“ (Markierungen hängen an der Runde).
+        case .finish: if let walk = recorder.finish() { for s in along() { s.save(walk) } }
         }
     }
 
@@ -156,7 +159,16 @@ final class WatchBridge: NSObject {
 
     private func receive(_ data: Data) {
         guard let w = try? JSONDecoder().decode(WatchLink.FinishedWalk.self, from: data) else { return }
-        store?.save(Walk(id: w.id, start: w.start, end: w.end, seconds: w.seconds, meters: w.meters, path: w.path))
+        let walk = Walk(id: w.id, start: w.start, end: w.end, seconds: w.seconds, meters: w.meters, path: w.path)
+        // Dieselbe Kennung bei jedem Hund: Kommt die Runde zweimal an (Warteschlange), bleibt es eine.
+        for s in along() { s.save(walk) }
+    }
+
+    /// Die Hunde, die laut „Wer kommt mit?“ dabei sind – dieselbe Wahl wie auf dem iPhone.
+    private func along() -> [DogStore] {
+        guard let dogs else { return [] }
+        guard dogs.hasSeveral else { return [dogs.active] }
+        return AlongPicker.chosen(dogs, saved: UserDefaults.standard.string(forKey: AlongPicker.savedKey) ?? "")
     }
 }
 

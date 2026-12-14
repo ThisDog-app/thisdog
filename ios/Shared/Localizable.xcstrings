@@ -306,9 +306,6 @@
     "%lld Prüfungen warten aufs Netz" : {
 
     },
-    "%lld Sonntage in Folge" : {
-
-    },
     "%lld Std. %lld Min." : {
       "localizations" : {
         "de" : {
@@ -657,7 +654,7 @@
     "Damit Futtermenge, Ratgeber und Erinnerungen zu %@ passen. Ungefähr reicht." : {
 
     },
-    "Damit ein Finder die Seite öffnen kann, liegt sie auf thisdog.app. Dafür brauchst du ein Rudel – melde dich an, es dauert eine Minute." : {
+    "Damit Finder:innen die Seite öffnen können, liegt sie auf thisdog.app. Dafür brauchst du ein Rudel – melde dich an, es dauert eine Minute." : {
 
     },
     "Damit nichts untergeht." : {
@@ -1199,7 +1196,7 @@
     "Hundefreunde" : {
 
     },
-    "Hundefriseure" : {
+    "Hundefriseur:innen" : {
 
     },
     "Hundeschule" : {
@@ -1849,13 +1846,10 @@
     "Sichern" : {
 
     },
-    "So sieht es der Finder" : {
+    "So sehen es Finder:innen" : {
 
     },
     "Sommer" : {
-
-    },
-    "Sonntagsrunde" : {
 
     },
     "Speichern" : {
@@ -1970,7 +1964,7 @@
     "Tierheime" : {
 
     },
-    "Tierärzte" : {
+    "Tierärzt:innen" : {
 
     },
     "Tipp auf Start, wenn ihr losgeht. Das Telefon kann in die Tasche." : {
@@ -2081,7 +2075,7 @@
     "Was ansteht" : {
 
     },
-    "Was der Finder sieht" : {
+    "Was Finder:innen sehen" : {
 
     },
     "Was es dort gibt" : {

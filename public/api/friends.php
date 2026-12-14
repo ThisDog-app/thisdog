@@ -14,6 +14,9 @@ declare(strict_types=1);
  *   POST ?action=stop      {pack}                     → {ok}
  *   POST ?action=checkin   {pack, blobs:[{friend,blob}]}            → {ok}
  *   GET  ?action=checkins&pack=<id>                   → {checkins: [{pack, blob, updatedAt}]}
+ *
+ * Freundschaften anlegen, annehmen und beenden dürfen nur Besitzer:innen: Ein befreundetes Rudel sieht künftig, wo die Runden
+ * des Hundes entlangführen – das entscheiden keine Hundesitter:innen (SRV-08). Standort senden und Freunde sehen dürfen alle Mitglieder.
  */
 
 require_once __DIR__ . '/lib.php';
@@ -39,6 +42,7 @@ try {
 	if ($packId === null) respond(['error' => 'not_a_member'], 403);
 	if (!in_array($action, ['list', 'live', 'checkins'], true) && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') respond(['error' => 'method_not_allowed'], 405);
 	$blobs = is_array($body['blobs'] ?? null) ? $body['blobs'] : [];
+	if (in_array($action, ['invite', 'accept', 'remove'], true) && !is_owner($pdo, $packId, $accountId)) respond(['error' => 'not_owner'], 403);
 
 	switch ($action) {
 		case 'list':
@@ -53,9 +57,9 @@ try {
 			respond(['ok' => true]);
 		case 'invite':
 			if (!rate_ok('friend-invite:' . $accountId, 20)) respond(['error' => 'rate_limited'], 429);
-			respond(create_friend_invite($pdo, $packId, $accountId));
+			respond(create_friend_invite($pdo, $packId, $accountId, short_invite($body)));
 		case 'accept':
-			$secret = (string) ($body['invite'] ?? '');
+			$secret = str_in($body, 'invite');
 			if (!preg_match('/^[A-Za-z0-9_-]{20,64}$/', $secret)) respond(['error' => 'invite_unknown'], 404);
 			if (!rate_ok('friend-accept:' . $accountId, 30)) respond(['error' => 'rate_limited'], 429);
 			$r = accept_friend_invite($pdo, $packId, $secret);

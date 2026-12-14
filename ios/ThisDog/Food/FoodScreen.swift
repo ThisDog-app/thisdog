@@ -10,6 +10,18 @@ extension Palette {
         }
     }
 
+    /// Das Urteil als Schrift: Gelb und Grün sind als Text zu hell (1,8:1 bzw. 3,1:1), dafür dunklere Töne.
+    static func verdictText(_ v: Food.Verdict) -> Color {
+        switch v {
+        case .ok: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x5CC995) : UIColor(rgb: 0x1E7A51) })
+        case .warn: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0xF4BE55) : UIColor(rgb: 0x8A5A00) })
+        case .bad: danger
+        }
+    }
+
+    /// Symbol auf dem Kreis in Urteilsfarbe: auf Gelb dunkel, sonst weiß.
+    static func onVerdict(_ v: Food.Verdict) -> Color { v == .warn ? onAccent : .white }
+
     static func verdictSymbol(_ v: Food.Verdict) -> String {
         switch v { case .ok: "haken"; case .warn: "ausruf"; case .bad: "kreuz" }
     }
@@ -17,10 +29,12 @@ extension Palette {
 
 /// Wissen: Food-Check und Ratgeber.
 struct KnowledgeScreen: View {
+    /// Schließen – Wissen liegt als eigene Ansicht über der App (aus „Hund“ und „Heute“ geöffnet).
+    var onClose: (() -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var hClass
     @Environment(\.verticalSizeClass) private var vClass
     /// In der Entwicklerfassung: `-ratgeber` öffnet den Ratgeber.
-    @State private var part = ProcessInfo.processInfo.arguments.contains("-ratgeber") ? "tips" : "food"
+    @State private var part = DebugArgs.has("-ratgeber") ? "tips" : "food"
 
     var body: some View {
         NavigationStack {
@@ -32,9 +46,18 @@ struct KnowledgeScreen: View {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaBar(edge: .top, spacing: 0) {
                 // Aufgeklappt links oben in der linken Hälfte – nicht mittig über dem Knick.
-                BarSegments(items: [(String(localized: "Food-Check"), "food"), (String(localized: "Ratgeber"), "tips")], selection: $part)
-                    .onChange(of: part) { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-                    .frame(maxWidth: .infinity, alignment: hClass == .regular || vClass == .compact ? .leading : .center)
+                HStack(spacing: 8) {
+                    if let onClose {
+                        Button(action: onClose) { LineIcon("kreuz", size: 20) }
+                            .buttonStyle(.symbol(size: 44))
+                            .accessibilityLabel("Schließen")
+                    }
+                    BarSegments(items: [(String(localized: "Food-Check"), "food"), (String(localized: "Ratgeber"), "tips")], selection: $part)
+                        .onChange(of: part) { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                        // Die beiden Hälften sind gleich breit und passen sonst bei sehr großer Schrift nicht nebeneinander.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        .frame(maxWidth: .infinity, alignment: hClass == .regular || vClass == .compact ? .leading : .center)
+                }
                     .padding(.horizontal, vClass == .compact ? 4 : 16).padding(.top, 10).padding(.bottom, 6)
             }
         }
@@ -171,10 +194,10 @@ struct FoodCheck: View {
                     .onChange(of: query) { _, _ in picked = nil; category = nil }
                 if !query.isEmpty {
                     Button("Leeren", icon: "kreuz-kreis") { query = ""; picked = nil }
-                        .labelStyle(.iconOnly).foregroundStyle(Palette.ink3)
+                        .labelStyle(.iconOnly).buttonStyle(.symbol(outlined: false))
                 }
                 Button("Foto oder Strichcode", icon: "kamera") { focused = false; scanning = true }
-                    .labelStyle(.iconOnly).foregroundStyle(Palette.accent)
+                    .labelStyle(.iconOnly).buttonStyle(.symbol(outlined: false))
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -212,7 +235,8 @@ struct FoodCheck: View {
             }
         } else if let category {
             VStack(alignment: .leading, spacing: 8) {
-                Button { self.category = nil } label: { Label("Alle Kategorien", icon: "chevron-links").font(.subheadline) }
+                Button { self.category = nil } label: { Label("Alle Kategorien", icon: "chevron-links") }
+                    .buttonStyle(.textLink)
                 Text(category).font(.display(24, weight: .semibold)).foregroundStyle(Palette.ink)
                 foodRows(store.foods.filter { $0.category == category }.sorted { order($0, $1) }, highlight: picked)
             }
@@ -354,11 +378,11 @@ struct AnswerCard: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 14) {
                 LineIcon(Palette.verdictSymbol(food.verdict), size: 35)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onVerdict(food.verdict))
                     .frame(width: 56, height: 56)
                     .background(color, in: Circle())
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(food.verdictLabel).font(.display(28, weight: .bold, width: 85)).foregroundStyle(color)
+                    Text(food.verdictLabel).font(.display(28, weight: .bold, width: 85)).foregroundStyle(Palette.verdictText(food.verdict))
                         .lineLimit(1).minimumScaleFactor(0.75)
                     Text(food.name).font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
                 }
@@ -368,6 +392,7 @@ struct AnswerCard: View {
                 }
                 .labelStyle(.iconOnly)
                 // Keine gefüllte Form im Linien-Stil: Gemerkt ist an der Farbe zu erkennen.
+                .buttonStyle(.symbol(outlined: false))
                 .foregroundStyle(store.isFavorite(food) ? Palette.accent : Palette.ink3)
                 .sensoryFeedback(.selection, trigger: store.isFavorite(food))
             }

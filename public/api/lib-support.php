@@ -71,8 +71,8 @@ function device_code_text(?array $d): string
 
 const REQUEST_KINDS = ['frage' => 'Frage', 'problem' => 'Problem', 'idee' => 'Idee'];
 
-/** Eine Anfrage anlegen: Nummer vergeben, Betreiber benachrichtigen (Antwort geht direkt an den Absender), Bestätigung schicken. */
-function create_request(PDO $pdo, string $kind, string $email, string $text, string $code, ?int $account, string $via): string
+/** Eine Anfrage anlegen: Nummer vergeben, Betreiber benachrichtigen (Antwort geht direkt an die anfragende Person), Bestätigung schicken. */
+function create_request(PDO $pdo, string $kind, string $email, string $text, string $code, ?int $account, string $via, bool $ownAddress = false): string
 {
 	$device = device_code_decode($code);
 	$pdo->prepare('INSERT INTO support_requests (kind, email, text, device_code, device, account_id, via, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -85,6 +85,11 @@ function create_request(PDO $pdo, string $kind, string $email, string $text, str
 		. "\n" . $text . "\n\n— Antworten geht direkt an $email.\n" . rtrim((string) cfg('APP_URL', 'https://thisdog.app'), '/') . '/admin-support.php';
 	notify_owner("[$number] $label: " . mb_strimwidth(preg_replace('/\s+/', ' ', $text), 0, 60, '…'), $body, $email);
 
+	// Die Bestätigung geht an eine Adresse, die niemand bewiesen hat. Ohne Grenze ließe sich so das Postfach des
+	// Betreibers (dasselbe wie für die Anmeldemails) leeren und Fremden Post schicken: An die eigene Adresse des
+	// angemeldeten Kontos immer, sonst höchstens eine je Adresse am Tag und zwanzig in der Stunde insgesamt.
+	if (!$ownAddress && (!rate_ok('support_bestaetigung_' . substr(sha1($email), 0, 16), 1, 86400, false)
+		|| !rate_ok('support_bestaetigung', 20, 3600, false))) return $number;
 	try {
 		send_mail($email, "Deine Anfrage bei ThisDog ($number)",
 			// Ohne den Text: Wer eine fremde Adresse einträgt, könnte sonst über thisdog.app beliebige Mails verschicken.

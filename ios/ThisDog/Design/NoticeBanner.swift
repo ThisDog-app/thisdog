@@ -11,20 +11,25 @@ struct Notice: Equatable, Identifiable {
     var by: Int? = nil
     /// Statt der Glocke (z. B. ein Abzeichen nach dem Einchecken).
     var symbol: String? = nil
+    /// Wohin Antippen führt (z. B. der Termin im Kalender) – ohne Ziel schließt Antippen nur.
+    var target: NoticeTarget? = nil
 }
 
-/// Die Meldung oben in der App: gleitet herein, bleibt kurz und geht von selbst. Antippen oder nach oben wischen schließt sie.
+/// Die Meldung oben in der App: gleitet herein, bleibt kurz und geht von selbst. Antippen öffnet, worum es geht
+/// (`open`, wenn die Meldung ein Ziel hat), nach oben wischen schließt sie. VoiceOver sagt sie an, und sie bleibt dann länger.
 struct NoticeBanner: View {
     let notice: Notice
     var image: UIImage? = nil
+    var open: ((Notice) -> Void)? = nil
     let dismiss: () -> Void
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         HStack(spacing: 12) {
             if notice.fromPack {
                 AvatarView(image: image, name: notice.title, size: 36)
             } else {
-                LineIcon(notice.symbol ?? "glocke", size: 23).foregroundStyle(Palette.accent)
+                LineIcon(notice.symbol ?? "glocke", size: 23).foregroundStyle(Palette.accentText)
                     .frame(width: 36, height: 36)
                     .background(Palette.soft, in: Circle())
             }
@@ -41,13 +46,17 @@ struct NoticeBanner: View {
         .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
         .padding(.horizontal, 16)
         .contentShape(Capsule())
-        .onTapGesture(perform: dismiss)
+        .onTapGesture {
+            if let open, notice.target != nil { open(notice) }
+            dismiss()
+        }
         .gesture(DragGesture(minimumDistance: 8).onEnded { if $0.translation.height < 0 { dismiss() } })
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Schließt die Meldung")
+        .accessibilityHint(open != nil && notice.target != nil ? String(localized: "Öffnet, worum es geht") : String(localized: "Schließt die Meldung"))
         .task(id: notice.id) {
-            try? await Task.sleep(for: .seconds(4))
+            if voiceOver { AccessibilityNotification.Announcement("\(notice.title). \(notice.body)").post() }
+            try? await Task.sleep(for: .seconds(voiceOver ? 12 : 5))
             dismiss()
         }
     }

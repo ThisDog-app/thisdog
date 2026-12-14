@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
@@ -51,13 +50,32 @@ fun KnowledgeScreen(wide: Boolean) {
             // Beide Hälften gleich breit, damit die Markierung auf beiden Seiten gleich aussieht.
             Row(Modifier.width(IntrinsicSize.Max).clip(RoundedCornerShape(50)).background(p.surface).border(1.dp, p.line, RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(false to L.t("Food-Check"), true to L.t("Ratgeber")).forEach { (t, l) ->
-                    Text(l, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (tips == t) p.accent else p.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    Text(l, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (tips == t) p.accentText else p.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.weight(1f).selectionPill(tips == t).clickable { tips = t }.padding(horizontal = 16.dp, vertical = 9.dp))
                 }
             }
         }
         Box(Modifier.weight(1f)) { if (tips) TipsScreen(wide, quer) else FoodCheck(wide, quer) }
+    }
+}
+
+/**
+ * Wissen als eigene Ansicht über allem: Food-Check und Ratgeber stehen nicht mehr in der Leiste, sondern beim Hund und
+ * auf Heute („Darf mein Hund das fressen?“). Oben links schließt ein Button.
+ */
+@Composable
+fun KnowledgeView(onClose: () -> Unit) {
+    val p = LocalPalette.current
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogBars()
+        CompositionLocalProvider(LocalDock provides DockSpace()) {
+            Box(Modifier.fillMaxSize().background(p.paper).windowInsetsPadding(WindowInsets.navigationBars)) {
+                KnowledgeScreen(wide)
+                Box(Modifier.statusBarsPadding().padding(start = 6.dp, top = 6.dp)) { SymbolButton(Sym.CLOSE, L.t("Schließen"), outlined = false, onClick = onClose) }
+            }
+        }
     }
 }
 
@@ -81,7 +99,7 @@ private fun FoodCheck(wide: Boolean, quer: Boolean) {
     var message by remember { mutableStateOf<String?>(null) }
     val (takePhoto, pickPhoto) = rememberFoodScanner({ t -> photoTerms = t; query = t.first(); picked = null; category = null }, { message = it }) { product = it }
     product?.let { ProductSheet(it) { product = null } }
-    message?.let { m -> AlertDialog({ message = null }, confirmButton = { TextButton({ message = null }) { Text(L.t("OK")) } }, text = { Text(m) }, containerColor = LocalPalette.current.paper) }
+    message?.let { m -> AppDialog({ message = null }, text = { Text(m) }) { DialogConfirm(L.t("OK")) { message = null } } }
     val search: @Composable () -> Unit = {
         SearchField(query, wide && !quer, { query = it; picked = null; category = null }, { query = ""; picked = null }, takePhoto, pickPhoto)
         if (photoTerms.size > 1 && query in photoTerms) PhotoChoices(photoTerms, query) { query = it; picked = null }
@@ -156,7 +174,7 @@ private fun FoodList(query: String, hits: List<Food>, answer: Food?, picked: Foo
             else FoodRows(hits, if (side) answer else null, onPick)
         category != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.clip(RoundedCornerShape(50)).clickable { onCategory(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LineIcon(Sym.LEFT, p.accent, 18.dp); Text(L.t("Alle Kategorien"), fontSize = 15.sp, color = p.accent)
+                LineIcon(Sym.LEFT, p.accent, 18.dp); Text(L.t("Alle Kategorien"), fontSize = 15.sp, color = p.accentText)
             }
             Text(category, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, color = p.ink)
             val rank = mapOf(Food.Verdict.BAD to 0, Food.Verdict.WARN to 1, Food.Verdict.OK to 2)
@@ -377,7 +395,7 @@ private fun TipRow(t: Tip, selected: Boolean, onClick: () -> Unit) {
 
 /** Ein Tipp: Bild und Text. Quer steht das Bild neben dem Titel, damit gleich Text zu sehen ist. */
 @Composable
-private fun TipDetail(t: Tip, quer: Boolean) {
+internal fun TipDetail(t: Tip, quer: Boolean) {
     val p = LocalPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (quer) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

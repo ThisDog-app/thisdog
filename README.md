@@ -29,15 +29,22 @@ Website: [thisdog.app](https://thisdog.app)
 - **Kalender:** eigene Termine (auch über mehrere Tage), saisonale Hinweise wie Zeckenzeit oder Hitze.
 - **Notfallpass:** ein QR-Code fürs Halsband; wer den Hund findet, sieht, wen er anrufen kann. Entlaufen
   melden mit einem Tipp.
+- **Alltag:** Tagesplan auf der Startseite zum Abhaken (Mahlzeiten, Medikamenten-Gaben mit Erinnerung, Runde,
+  Fälligkeiten) mit wer und wann; Übergabe-Steckbrief für Hundesitter, Berichte mit Foto, Pipi/Kot/Erbrochen/
+  Durchfall unterwegs markieren, Runden nachtragen, Läufigkeit mit Vorhersage, Dokumente (Impfpass, Versicherung),
+  Abrechnung für Hundesitter.
+- **Neues:** der Feed des Rudels über alle Hunde – Berichte, Runden, Versorgung, Termine und Tagebuch nach Tagen, mit
+  Reaktionen und Kommentaren (auch Stickern). Hierher führen Mitteilungen aus dem Rudel; ein Punkt am Tab zeigt Neues.
 - **Food-Check, Ratgeber, Rechner:** „Darf mein Hund das essen?“, Tipps und Futtermengen.
 - **Rudel:** Besitzer und Hundesitter teilen sich alles; Rollen, Mitteilungen je Person, Einladung per Link
-  oder QR-Code – ohne E-Mail und ohne Passwort.
+  oder QR-Code – ohne E-Mail und ohne Passwort. Mehrere Hunde (eigene und als Hundesitter) mit getrennten
+  Daten; Kalender und Runden zeigen alle zusammen.
 
 ## Datenschutz als Bauprinzip
 
 Was ein Rudel abgleicht, verschlüsselt das Gerät, bevor es hinausgeht (AES-GCM, ein Schlüssel je Rudel).
-Der Schlüssel reist nur hinter dem `#` eines Einladungslinks oder als Wiederherstellungsschlüssel und
-erreicht den Server nie. Der Server kennt Konten, Mitgliedschaften und Zeitstempel, aber keine Inhalte.
+Der Schlüssel erreicht den Server nie offen: Beim Einladungslink liegt er beim Server nur verschlüsselt, den Schlüssel
+dazu trägt der Link hinter dem `#` (der nie an einen Server geht); dazu kommt der Wiederherstellungsschlüssel. Der Server kennt Konten, Mitgliedschaften und Zeitstempel, aber keine Inhalte.
 Details und Codeverweise unter [Konto, Rudel und Verschlüsselung](#konto-rudel-und-verschlüsselung).
 
 ## Stand
@@ -153,6 +160,8 @@ Webordners). Die App legt ihn beim ersten Zugriff an, samt `.htaccess`-Sperre. D
 ```
 config.php        Zugangsdaten
 app.sqlite        Konten, Sitzungen, Rudel, abgeglichene (verschlüsselte) Datensätze, Notfallpässe, eigene Orte, Support
+app-vor-v23-….sqlite  Sicherung vor einem Umzug, der Rudel löscht (nur einmal, kann nach Prüfung weg)
+grenzen.sqlite    Zähler der Ratengrenzen (räumt sich selbst auf)
 places.sqlite     Ziele und Adressen aus OpenStreetMap (server/orte-import.py)
 searches.sqlite   anonyme Suchstatistik
 fotos/            Fotos von Orten
@@ -166,6 +175,17 @@ welche Orte PHP lesen und beschreiben darf – oft begrenzt `open_basedir`. Ange
 `/api/search-log.php?status`, welcher Datenordner benutzt wird und ob er außerhalb des Webordners liegt.
 Liegt er doch im Webordner, hängt sein Schutz an der `.htaccess`; `sperre_pruefen_unter` nennt die
 Adresse zum Nachsehen (»Forbidden« ist richtig).
+
+Findet `lib.php` keinen beschreibbaren Datenordner, bricht die Anfrage mit einem Eintrag im Fehlerprotokoll ab –
+einen stillen Notnagel im Webordner gibt es nicht mehr.
+
+PHP-Einstellungen (`public/.user.ini`, unter PHP-FPM/CGI wirksam; bei `mod_php` in der Serverkonfiguration setzen):
+`upload_max_filesize = 16M`, `post_max_size = 32M`, `memory_limit = 256M`, `display_errors = Off`. Größere
+Anfragen beantwortet die Schnittstelle mit `413 {"error":"too_large"}`. Optional in `config.php`:
+`TRUSTED_PROXIES` (Adressen eines eigenen Proxys; dann zählt für Grenzen die letzte Adresse in
+`X-Forwarded-For`), `DEV_ORIGINS` (localhost als Herkunft auch im Betrieb erlauben – nur zum Entwickeln),
+`PACK_QUOTA_MB` (Speicher je Rudel, 200), `VISION_DAY_LIMIT`, `OVERPASS_DAY_LIMIT`, `ROUTER_DAY_LIMIT`
+(Tagesgrenzen über alle Besucher für die Fremddienste).
 
 Die Ziele für die Gassirunde kommen aus einem monatlichen Import, eingerichtet wie in
 [`server/LIESMICH.md`](server/LIESMICH.md). Ohne ihn fragt `api/places.php` Overpass.
@@ -188,6 +208,7 @@ tests/schutz-test.sh        # Ende-zu-Ende-Verschlüsselung und Hundefreunde
 tests/orte-test.sh          # Orte, eigene Orte, Admin
 tests/support-test.sh       # Support aus App und Web
 tests/partner-test.sh       # Adressen, Partnerplätze, Stripe (mit Platzhalter statt Stripe)
+tests/audit-test.sh         # Nachstellungen aus dem Sicherheits- und Logik-Audit (Rechte, Grenzen, Abgleich)
 python3 tests/orte-import-test.py   # mit einem Python, in dem osmium installiert ist
 ```
 
@@ -204,6 +225,10 @@ mehr, als er nützt. Liefert der Webserver selbst aus, genügt oft `v=spf1 a mx 
 `quellen/mailtest.php` prüft die Verbindung zum Postfach Schritt für Schritt, ohne etwas zu senden.
 
 Meldet sich jemand zum ersten Mal an, geht eine Nachricht an `NOTIFY_TO` (leer: `MAIL_FROM`, `none`: aus).
+Neue Gerätekonten (ohne Mail) kommen höchstens einmal am Tag als Übersicht, Nachrichten an den Betreiber
+insgesamt höchstens 30 in der Stunde; die Bestätigung einer Support-Anfrage geht an eine nicht angemeldete Adresse
+höchstens einmal am Tag. So kann niemand ohne Anmeldung das Mail-Kontingent leeren, das die Anmeldecodes brauchen.
+Fehlt `MAIL_FROM`, wird der Absender aus `APP_URL` gebildet, nie aus dem Host-Kopf der Anfrage.
 
 ### Betreiberseiten
 
@@ -220,9 +245,46 @@ Sitzung 180 Tage, verlängert sich bei Benutzung). Endpunkte und Abläufe stehen
 
 **Abgleich** (`sync.php`): datensatzweise mit Revisionsnummer je Rudel. Bei derselben Kennung gewinnt der
 jüngere Zeitstempel; Löschungen reisen als Grabstein mit (`payload: null`), `?action=wipe` macht aus
-allem im Rudel Grabsteine (nur Besitzer). Hundesitter ändern oder löschen höchstens 30 Einträge anderer pro
-Stunde; was darüber hinausgeht, lehnt der Server ab und schickt dem Gerät in derselben Antwort den alten Stand
-zurück (`refused`).
+allem im Rudel Grabsteine (nur Besitzer; jeder Grabstein mit eigener Revision). Hundesitter ändern oder löschen
+höchstens 30 Einträge anderer pro Stunde und legen höchstens 300 neue Datensätze (davon 12 Versorgungen) je
+Kalendertag an; was darüber hinausgeht, lehnt der Server ab und schickt dem Gerät in derselben Antwort den alten
+Stand zurück (`refused`). Was nicht gespeichert wird, nennt die Antwort mit Grund (`rejected`: `stale`, `limit`,
+`too_large`, `unknown_kind`, `hidden`, `not_sealed`, `quota`); bei `stale` steht die Fassung des Servers in
+derselben Antwort. Einen gekappten Zeitstempel (Uhr ging vor) meldet `adjusted`. Je Rudel liegen höchstens 200 MB;
+eine Seite beim Abholen endet nach etwa 8 MB (`more`). `by: 0` heißt: Das Konto, das zuletzt geändert hat, ist
+gelöscht.
+
+**Mehrere Hunde:** Ein Konto kann in mehreren Rudeln sein, in jedem mit eigener Rolle – etwa Besitzer des
+eigenen Hundes und Hundesitter eines anderen. Die Apps halten je Rudel einen eigenen Speicher (`Dogs.swift` /
+`Dogs.kt`: `thisdog.json` und `thisdog-hund-<Kennung>.json`) mit eigener Revision, eigenem Schlüssel und
+eigenem Abgleich; nichts wird zwischen Rudeln vermischt. Kalender und Runden zeigen alle Hunde zusammen, jeder
+Eintrag mit seinem Hund; neue Termine bekommen einen Hund, eine Runde kann bei mehreren Hunden stehen (dieselbe
+Kennung in jedem Rudel). Erinnerungen, Systemkalender und Mitteilungen aus dem Rudel nennen den Hund. Beitreten
+bringt einen weiteren Hund; nur Besitzer, die schon einen Hund ohne andere haben, fragt die App, ob es derselbe
+ist (dann wandern dessen Daten ins Rudel). `pack.php?action=create` gibt einem Hund ohne Rudel ein eigenes.
+
+**Einladen:** Ein Einladungslink gilt einen Tag, für mehrere Personen. Er gilt nur, solange der, der ihn
+erstellt hat, Besitzer ist; wer entfernt wurde, kommt mit keinem älteren Link zurück. `pack.php?action=peek` zeigt
+vor dem Beitreten, wer wozu einlädt.
+
+**Besitzer:** Besitzer laden ein, vergeben Rollen, entfernen Mitglieder, ändern den Notfallpass, schließen
+Hundefreundschaften und versiegeln das Rudel. Geht der letzte Besitzer (oder löscht er sein Konto), wird niemand
+automatisch befördert: Er kann das Rudel vorher übertragen (`leave` mit `transferTo`, `delete` mit `transfer`);
+sonst bleibt es ohne Besitzer, und Hundesitter behalten den Zugang bis zum Ende ihres Zeitraums.
+
+**Hundesitter:** Besitzer können Hundesitter mit Betreuungszeitraum einladen (`from`/`until`, änderbar mit
+`pack.php?action=access`, nur für Hundesitter). Zugang gibt es ab 12 Uhr am Vortag des ersten Tages (vorher
+antwortet der Server `not_started`, Mitteilungen gibt es keine); nach dem letzten Tag plus zwölf Stunden endet
+die Mitgliedschaft von selbst. Hundesitter dürfen den Hund als vermisst melden und Standorte an Freunde senden,
+aber den Notfallpass sonst nicht ändern. Mit
+`pack.php?action=scope` (`all` | `limited`) sehen Hundesitter nur das Nötige: Tagebuch, Gewicht, Impfungen,
+Entwurmung, Dokumente und Läufigkeit liefert der Server ihnen dann nicht aus und nimmt sie von ihnen nicht an –
+Zugriffsschutz nach Art, denn den Inhalt kann der Server nicht lesen. Neue Arten im Abgleich: `care` (Füttern,
+Gaben; Kennung aus Tag und Mahlzeit, damit zwei Geräte zusammenfallen), `handover`, `heat`, `doc`, `report`.
+Im Feed: `reaction` (Kennung `<art>/<id>@<konto>`, eine je Person) und `reply` (`<art>/<id>#<zufall>`) zu
+Berichten, Runden und Versorgung. Mitteilungen tragen `say` (was geschah, als Code) und `item` (der Eintrag); den Text
+mit dem Namen des Hundes baut das Gerät (`ios/Shared/PushText.swift`), denn der Server kennt den Namen nicht.
+Mitteilungsarten `alltag` und `bericht` kommen zu Termine, Gesundheit, Tagebuch und Notfall dazu.
 
 **Anmeldung:** Der Code aus der Mail gilt auf dem Gerät, das ihn angefordert hat (Cookie
 `stella_pending`). Grenzen je Adresse und Anschluss sorgen dafür, dass Fremde mit vielen Anfragen oder
@@ -234,7 +296,12 @@ falschen Codes nur sich selbst aussperren.
 - Jedes Rudel hat einen eigenen Schlüssel (AES-256-GCM). Er liegt im Schlüsselbund (iOS, über iCloud
   zwischen eigenen Geräten abgeglichen) bzw. im Android-Keystore (`data/KeyVault.kt`); der Server kennt
   ihn nicht.
-- Neue Mitglieder bekommen ihn im Einladungslink hinter dem `#`, der nie an einen Server geht.
+- Neue Mitglieder bekommen ihn über den Einladungslink: Beim kurzen Link (`/rudel/#<Geheimnis>`) legt die App
+  den Rudel-Schlüssel verschlüsselt beim Server ab; den Schlüssel dazu leitet sie aus dem Geheimnis hinter dem `#`
+  ab, das nie an einen Server geht. (Alte Links trugen den Rudel-Schlüssel selbst hinter dem `#`.)
+- Der Rudel-Schlüssel wechselt nicht, wenn jemand geht oder entfernt wird. Was ein Gerät schon geladen hat, und den
+  Schlüssel selbst, behält es; der Server sperrt Ausgeschiedene aus (siehe [SECURITY.md](SECURITY.md)).
+  Den Wiederherstellungsschlüssel zeigen die Apps deshalb nur Besitzern.
 - Jeder Datensatz ist als „additional authenticated data“ an Rudel, Art und Kennung gebunden
   (`thisdog/record/<rudel>/<art>/<id>`); umkopierte oder vertauschte Datensätze lassen sich nicht öffnen.
 - Für den Abgleich lesbar bleiben nur Art, Kennung, Zeitstempel und wer zuletzt geändert hat.
@@ -289,7 +356,7 @@ Google ihre eigene Abrechnung. Ablauf:
 
 Einrichten: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SPONSOR_PRICE_CENTS` in `config.php` (siehe
 `config.example.php`); im Stripe-Dashboard Zahlarten und Kundenbereich einschalten. Ohne Schlüssel zeigt
-`/partner` alles, nur der Knopf zur Kasse bleibt aus. Gezählt wird nur als Summe je Tag.
+`/partner` alles, nur der Button zur Kasse bleibt aus. Gezählt wird nur als Summe je Tag.
 
 ## Inhalte pflegen
 

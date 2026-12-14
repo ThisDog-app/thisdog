@@ -44,6 +44,12 @@ final class SystemCalendar {
     /// jedem Eintrag. Ohne diese Rückfallwege entstünde bei jeder verlorenen Kennung ein doppelter Eintrag.
     func sync(_ events: [DogEvent]) {
         guard isEnabled, hasAccess, let cal = ownCalendar(create: true) else { return }
+        // Ausnahmen einer Serie: Eine verschobene steht als eigener Eintrag da, eine abgesagte hat keinen. In beiden
+        // Fällen verschwindet das Vorkommen laut Regel aus der Serie. Ausnahmen ohne Serie trägt die App nicht ein.
+        let series = Set(events.filter { $0.rule != nil && !$0.isException }.map(\.id))
+        let events = events.filter { e in e.exceptionOf.map { series.contains($0.series) } ?? true }
+        var skipped: [String: [Day]] = [:]
+        for e in events { if let (s, day) = e.exceptionOf { skipped[s, default: []].append(day) } }
         var links = defaults.dictionary(forKey: linksKey) as? [String: String] ?? [:]
         var external = defaults.dictionary(forKey: externalKey) as? [String: String] ?? [:]
         let wanted = Dictionary(uniqueKeysWithValues: events.map { ($0.id, $0) })
@@ -95,7 +101,7 @@ final class SystemCalendar {
                 // Bei ganztägigen Einträgen gilt das Ende einschließlich des letzten Tages.
                 ek.endDate = (ev.endDay ?? start).date
             }
-            ek.recurrenceRules = ev.rule.map { [Self.recurrence($0, until: ev.untilDay)] }
+            ek.recurrenceRules = ev.rule.map { [Self.recurrence($0, until: ev.untilDay, start: ev.startDay)] }
 
             do {
                 try store.save(ek, span: .futureEvents, commit: false)
@@ -106,8 +112,25 @@ final class SystemCalendar {
             }
         }
         try? store.commit()
+        // Erst nach dem Sichern der Serie: die ausgenommenen Vorkommen einzeln entfernen. Speichert die App die Serie
+        // beim nächsten Mal neu, geschieht das wieder – es bleibt also beim Stand der App.
+        for (id, days) in skipped {
+            guard let ekID = links[id] else { continue }
+            for day in days { removeOccurrence(of: ekID, on: day, in: cal) }
+        }
+        try? store.commit()
         defaults.set(links, forKey: linksKey)
         defaults.set(external, forKey: externalKey)
+    }
+
+    /// Entfernt das Vorkommen einer Serie (Kennung des Eintrags `ekID`) am Tag `day`, falls es dort noch steht.
+    private func removeOccurrence(of ekID: String, on day: Day, in cal: EKCalendar) {
+        let from = day.date
+        guard let to = Calendar.gregorianLocal.date(byAdding: .day, value: 1, to: from) else { return }
+        let found = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: [cal]))
+        for ek in found where ek.eventIdentifier == ekID && Day(date: ek.occurrenceDate ?? ek.startDate) == day {
+            try? store.remove(ek, span: .thisEvent, commit: false)
+        }
     }
 
     /// Gehört der Eintrag im Kalender „ThisDog“ zu diesem Termin? Einträge ohne Marke stammen aus älteren Fassungen.
@@ -188,7 +211,7 @@ final class SystemCalendar {
         return cal
     }
 
-    static func recurrence(_ r: Repetition, until: Day?) -> EKRecurrenceRule {
+    static func recurrence(_ r: Repetition, until: Day?, start: Day? = nil) -> EKRecurrenceRule {
         let (freq, interval): (EKRecurrenceFrequency, Int) = switch r {
         case .weekly: (.weekly, 1)
         case .biweekly: (.weekly, 2)
@@ -199,6 +222,15 @@ final class SystemCalendar {
         }
         // Das Ende der Serie gilt einschließlich: bis zum Ende dieses Tages.
         let end = until.map { EKRecurrenceEnd(end: $0.adding(days: 1).date.addingTimeInterval(-1)) }
+        // Monatlich ab dem 29.–31. (jährlich ab dem 29.2.) rückt die App in kürzeren Monaten auf den letzten Tag vor.
+        // Ohne Regel dafür ließe der Systemkalender diese Monate aus: „der 31. oder, wenn es ihn nicht gibt, der
+        // letzte“ ist der erste Treffer aus {31., letzter Tag} – BYMONTHDAY=31,-1;BYSETPOS=1.
+        if let start, start.day >= 29, freq != .weekly, freq != .yearly || start.month == 2 {
+            return EKRecurrenceRule(recurrenceWith: freq, interval: interval, daysOfTheWeek: nil,
+                                    daysOfTheMonth: [NSNumber(value: start.day), -1],
+                                    monthsOfTheYear: freq == .yearly ? [NSNumber(value: start.month)] : nil,
+                                    weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: [1], end: end)
+        }
         return EKRecurrenceRule(recurrenceWith: freq, interval: interval, end: end)
     }
 

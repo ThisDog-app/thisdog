@@ -207,7 +207,7 @@ struct WeekLeash: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(total.formatted(.number.precision(.fractionLength(1)).locale(AppLocale.current)))
                     .font(.display(40, weight: .bold, width: 75))
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
                     .contentTransition(.numericText())
                 Text(count == 1 ? String(localized: "km diese Woche, eine Runde") : String(localized: "km diese Woche, \(count) Runden"))
                     .font(.display(17, weight: .medium, relativeTo: .headline))
@@ -254,7 +254,7 @@ struct LiveStats: View {
                         .background(Circle().fill(Palette.soft).frame(width: 18, height: 18))
                         .opacity(recorder.phase == .paused ? 0.3 : 1)
                     Text(recorder.phase == .paused ? String(localized: "Pause") : String(localized: "Unterwegs"))
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.accent)
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.accentText)
                 }
                 stat(String(localized: "Zeit"), WalkText.clock(recorder.seconds(at: ctx.date)), size: compact ? 88 : 112)
                 HStack(alignment: .top, spacing: 40) {
@@ -273,6 +273,7 @@ struct LiveStats: View {
                 Text(value)
                     .font(.display(size, weight: .bold, width: 75))
                     .monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.4)
                     .contentTransition(.numericText())
                     .foregroundStyle(Palette.ink)
                 if let unit { Text(unit).font(.display(size * 0.42, weight: .medium)).foregroundStyle(Palette.ink2) }
@@ -304,6 +305,8 @@ struct WalkRow: View {
     let by: String?
     /// Wer gelaufen ist (im Rudel mit anderen, auch man selbst) – mit Bild.
     var walker: (name: String, image: UIImage?)? = nil
+    /// Mit mehreren Hunden: welche dabei waren („Stella, Bello“).
+    var dogs: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -316,7 +319,9 @@ struct WalkRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(WalkText.distance(walk.meters)) in \(WalkText.duration(walk.seconds))")
                     .font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
-                Text(by.map { String(localized: "\($0) war unterwegs") } ?? walk.startDate.formatted(date: .omitted, time: .shortened) + String(localized: " Uhr"))
+                // Nachgetragen: Die Uhrzeit ist geschätzt, das soll man sehen.
+                Text([dogs, by.map { String(localized: "\($0) war unterwegs") } ?? (walk.manual ? String(localized: "nachgetragen") : walk.startDate.formatted(date: .omitted, time: .shortened) + String(localized: " Uhr"))]
+                    .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(Palette.ink2)
             }
             Spacer()
@@ -346,6 +351,8 @@ struct MapStage<MapContent: View, Top: View, Header: View, Content: View>: View 
 
     @GestureState private var drag: CGFloat = 0
     @State private var headerHeight: CGFloat = 130
+    /// 0, wenn die Reiterleiste an der Seite steht (Duo): Dann ist der Bildschirm kurz und das Blatt braucht mehr Höhe.
+    @Environment(\.tabDockClearance) private var dockClearance
 
     var body: some View {
         GeometryReader { g in
@@ -390,7 +397,11 @@ struct MapStage<MapContent: View, Top: View, Header: View, Content: View>: View 
     // MARK: Schmal und hochkant
 
     private func sheetLayout(_ g: GeometryProxy) -> some View {
-        let middle = g.size.height * 0.5
+        // Halb aufgezogen: die Hälfte, mindestens aber 400 Punkt. Steht die Reiterleiste an der Seite (Duo), reicht das
+        // nicht: Nach Button und Reitern blieb kaum eine Zeile der Liste. Dort fasst das Blatt den Kopf und etwa drei
+        // Einträge. In jedem Fall bleiben darüber 180 Punkt Karte.
+        let wanted = dockClearance == 0 ? headerHeight + 300 : 400
+        let middle = max(g.size.height * 0.5, min(g.size.height - 180, wanted))
         let full = g.size.height - 8
         let rest = fitsContent ? headerHeight : height(of: detent, middle: middle, full: full)
         let shown = fitsContent ? rest : min(full, max(headerHeight, rest - drag))
@@ -431,7 +442,8 @@ struct MapStage<MapContent: View, Top: View, Header: View, Content: View>: View 
         }
     }
 
-    private var head: some View { header.padding(.horizontal, 16) }
+    /// Auf dem iPad hochkant nicht über die ganze Breite gestreckt (Pause, Abschließen, Markierungen).
+    private var head: some View { header.padding(.horizontal, 16).frame(maxWidth: 560).frame(maxWidth: .infinity) }
 
     private func height(of d: StageDetent, middle: CGFloat, full: CGFloat) -> CGFloat {
         switch d {

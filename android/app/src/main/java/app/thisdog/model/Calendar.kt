@@ -14,7 +14,26 @@ data class CalendarEntry(
     val notes: String, val kind: EntryKind, val repetition: Repetition?, val tipSlug: String,
     /** Ende „HH:mm“ am letzten Tag; leer = keine Endzeit. */
     val endTime: String = "",
+    /**
+     * Mit mehreren Hunden: zu welchem Hund (`DogStore.id`) der Eintrag gehört und wie er heißt. Leer bei einem Hund
+     * und bei Hinweisen, die für alle gelten.
+     */
+    val dog: String = "",
+    val dogName: String = "",
+    /**
+     * Bei einem einzeln verschobenen Vorkommen einer Serie: der Tag laut Regel. An ihm hängen Übernahme und Kommentare,
+     * damit sie mit dem Termin umziehen.
+     */
+    val original: Day? = null,
 ) {
+    /** Der Tag, an dem Übernahme und Kommentare hängen: laut Regel, sonst der Beginn. */
+    val occurrenceDay get() = original ?: start
+    /**
+     * Derselbe Eintrag, einem Hund zugeordnet. Die Kennung bekommt den Hund vorangestellt: Zwei Rudel können dieselben
+     * Kennungen haben (zusammengeführte Daten, „due_…“).
+     */
+    fun tagged(dog: String, name: String) = copy(id = "$dog|$id", dog = dog, dogName = name)
+
     val isEditable get() = eventID != null
     val spanDays get() = start.daysUntil(end) + 1
     /** Ab dieser Länge ein Zeitraum (Zecken-Saison), kein Punkt an jedem Tag. */
@@ -76,14 +95,20 @@ object CalendarBuilder {
     const val MONTHS_AHEAD = 24
     const val MAX_OCCURRENCES = 300
 
-    /** Das erste Vorkommen bleibt immer, damit der Beginn einer Serie sichtbar ist. */
-    fun occurrences(ev: DogEvent, today: Day = Day.today()): List<CalendarEntry> {
+    /**
+     * Das erste Vorkommen bleibt immer, damit der Beginn einer Serie sichtbar ist.
+     * `exceptions`: die Ausnahmen dieser Serie (`DogEvent.exceptionOf`). Abgesagte Vorkommen fallen weg, verschobene
+     * stehen mit ihren eigenen Daten da. Eine Ausnahme selbst hat keine Vorkommen – sie kommt über ihre Serie.
+     */
+    fun occurrences(ev: DogEvent, today: Day = Day.today(), exceptions: List<DogEvent> = emptyList()): List<CalendarEntry> {
+        if (ev.isException) return emptyList()
         val start = ev.startDay ?: return emptyList()
         val span = ev.endDay?.let { maxOf(0, start.daysUntil(it)) } ?: 0
         fun entry(s: Day, n: Int) = CalendarEntry(
             if (n == 0 && ev.rule == null) ev.id else "${ev.id}#$n", ev.id, ev.title, s, s.addingDays(span),
             ev.time, ev.notes, EntryKind.PERSONAL, ev.rule, "", if (ev.time.isEmpty()) "" else ev.endTime)
         val rule = ev.rule ?: return listOf(entry(start, 0))
+        val replaced = exceptions.mapNotNull { x -> x.exceptionOf?.takeIf { it.first == ev.id }?.let { it.second to x } }.toMap()
         val from = today.firstOfMonth.addingMonths(-MONTHS_BACK)
         val last = today.firstOfMonth.addingMonths(MONTHS_AHEAD)
         val to = Day(last.year, last.month, Day.daysIn(last.year, last.month))
@@ -103,7 +128,24 @@ object CalendarBuilder {
             if (until != null && d > until) break
             if (n == 0 || d >= from) out += entry(d, n)
         }
-        return out
+        out.removeAll { it.start in replaced }
+        // Verschobene Vorkommen: mit eigenen Daten, aber an der Serie (Bearbeiten, Übernahme, Kommentare).
+        for ((day, x) in replaced) {
+            if (x.isCancelled) continue
+            val s = x.startDay ?: continue
+            out += CalendarEntry(x.id, ev.id, x.title, s, maxOf(x.endDay ?: s, s), x.time, x.notes, EntryKind.PERSONAL, rule, "",
+                if (x.time.isEmpty()) "" else x.endTime, original = day)
+        }
+        return out.sortedWith(compareBy({ it.start }, { it.time }))
+    }
+
+    /**
+     * Alle Termine eines Rudels in Vorkommen: Serien samt ihren Ausnahmen, einmalige Termine. Ausnahmen ohne
+     * (bestehende) Serie zeigt die App nicht – wie Kommentare zu gelöschten Terminen.
+     */
+    fun expand(events: List<DogEvent>, today: Day = Day.today()): List<CalendarEntry> {
+        val bySeries = events.filter { it.isException }.groupBy { it.exceptionOf!!.first }
+        return events.flatMap { occurrences(it, today, bySeries[it.id].orEmpty()) }
     }
 
     /** Die kleinste Nummer, deren Vorkommen nicht vor `from` liegt (die Schritte wachsen mit der Nummer). */
@@ -137,6 +179,6 @@ object CalendarBuilder {
     }
 
     fun all(events: List<DogEvent>, seasonal: List<SeasonalHint>, today: Day = Day.today()): List<CalendarEntry> =
-        (events.flatMap { occurrences(it, today) } + seasonal.mapNotNull { it.entry })
+        (expand(events, today) + seasonal.mapNotNull { it.entry })
             .sortedWith(compareBy({ it.start }, { it.time }, { it.title }))
 }

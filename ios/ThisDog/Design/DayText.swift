@@ -54,3 +54,18 @@ extension String {
     /// „Jede Woche“ → „jede Woche“, für Angaben mitten im Satz.
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
+
+/// Uhrzeiten überall gleich: „8:04“ – ohne führende Null, „Uhr“ nur in ganzen Sätzen. Andere Sprachen wie das System.
+enum Clock {
+    static func text(_ d: Date) -> String {
+        guard AppLocale.isGerman else { return d.formatted(date: .omitted, time: .shortened) }
+        let c = Calendar.gregorianLocal.dateComponents([.hour, .minute], from: d)
+        return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    /// Eine Planzeit „08:00“ → „8:00“. Was keine Uhrzeit ist, bleibt, wie es ist.
+    static func slot(_ s: String) -> String {
+        guard AppLocale.isGerman, s.count == 5, s.first == "0", s.dropFirst(2).first == ":" else { return s }
+        return String(s.dropFirst())
+    }
+}

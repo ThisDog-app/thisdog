@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Adressen rund um den Hund: Tierärzte, Hundefriseure, Tierbedarf, Hundeschulen, Tierheime, Pensionen, Lokale.
+ * Adressen rund um den Hund: Tierarztpraxen, Hundesalons, Tierbedarf, Hundeschulen, Tierheime, Pensionen, Lokale.
  * Aus dem eigenen OpenStreetMap-Auszug (Tabelle services in places.sqlite, server/orte-import.py).
  *
  * Dazu die Partnerplätze: Je Gegend – ein festes Raster von rund 3 × 3 km – kann ein Betrieb einen Platz oben
@@ -217,7 +217,7 @@ function sponsor_out(array $r): array
 	return $o;
 }
 
-/** Summen je Tag – mehr erfährt ein Partner nicht, und mehr wird nicht gespeichert. */
+/** Summen je Tag – mehr erfahren Partner:innen nicht, und mehr wird nicht gespeichert. */
 function sponsor_count(PDO $pdo, int $id, string $what): void
 {
 	$col = $what === 'taps' ? 'taps' : 'views';

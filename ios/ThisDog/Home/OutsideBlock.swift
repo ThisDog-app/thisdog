@@ -44,7 +44,7 @@ struct OutsideBlock: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(color).frame(width: 10, height: 10)
                         Text("Asphalt etwa \(Self.n0(surface)) °C").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                        Text(paws.label).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                        Text(paws.label).font(.subheadline.weight(.semibold)).foregroundStyle(paws == .bad ? Palette.danger : Palette.ink2)
                     }
                     if paws != .ok {
                         Text(Asphalt.advice(paws)).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)

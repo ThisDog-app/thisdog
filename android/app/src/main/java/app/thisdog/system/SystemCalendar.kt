@@ -64,11 +64,18 @@ object SystemCalendar {
         val cr = context.contentResolver
         val links = prefs(context).getString("links", "")!!.split(";").filter { it.contains("=") }
             .associate { it.substringBefore("=") to it.substringAfter("=").toLong() }.toMutableMap()
-        val wanted = Graph.store.events.associateBy { it.id }
+        // Alle Hunde; mit mehreren steht der Hund vor dem Titel und die Kennung trägt ihn.
+        // Ausnahmen einer Serie: Eine verschobene steht als eigener Eintrag da, eine abgesagte hat keinen. In beiden
+        // Fällen fällt das Vorkommen laut Regel aus der Serie (EXDATE). Ausnahmen ohne Serie trägt die App nicht ein.
+        val all = Graph.dogs.eventsForSystem
+        val series = all.filter { it.rule != null && !it.isException }.map { it.id }.toSet()
+        val events = all.filter { e -> e.exceptionOf?.let { it.first in series } ?: true }
+        val skipped = events.mapNotNull { it.exceptionOf }.groupBy({ it.first }, { it.second })
+        val wanted = events.associateBy { it.id }
         for ((id, row) in links.toMap()) if (wanted[id] == null) { runCatching { cr.delete(ContentUris.withAppendedId(Events.CONTENT_URI, row), null, null) }; links.remove(id) }
         // Jeder Termin für sich: Lehnt der Kalender einen ab, bleiben die anderen, und die App stürzt nicht ab.
         for (ev in wanted.values) runCatching {
-            val v = values(ev, cal) ?: return@runCatching
+            val v = values(ev, cal, skipped[ev.id].orEmpty()) ?: return@runCatching
             val row = links[ev.id]
             val updated = row != null && cr.update(ContentUris.withAppendedId(Events.CONTENT_URI, row), v, null, null) > 0
             if (!updated) cr.insert(Events.CONTENT_URI, v)?.let { links[ev.id] = ContentUris.parseId(it) }
@@ -76,7 +83,7 @@ object SystemCalendar {
         prefs(context).edit().putString("links", links.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
     }
 
-    private fun values(ev: DogEvent, cal: Long): ContentValues? {
+    private fun values(ev: DogEvent, cal: Long, skipped: List<app.thisdog.model.Day> = emptyList()): ContentValues? {
         val start = ev.startDay ?: return null
         return ContentValues().apply {
             put(Events.CALENDAR_ID, cal); put(Events.TITLE, ev.title); put(Events.DESCRIPTION, ev.notes.ifEmpty { null })
@@ -100,17 +107,28 @@ object SystemCalendar {
                 if (ev.rule == null) { put(Events.DTEND, from + days * 86_400_000L); putNull(Events.DURATION) }
                 else { put(Events.DURATION, "P${days}D"); putNull(Events.DTEND) }
             }
-            ev.rule?.let { put(Events.RRULE, rrule(it, ev.untilDay)) } ?: putNull(Events.RRULE)
+            // Mit Uhrzeit endet die Serie am Ende des letzten Tages in Ortszeit (UNTIL ist UTC); ganztägig bleibt es UTC.
+            ev.rule?.let { put(Events.RRULE, rrule(it, ev.untilDay, if (clock != null) zone else null)) } ?: putNull(Events.RRULE)
+            // Ausgenommene Vorkommen: der Beginn an jenem Tag, in UTC wie DTSTART.
+            val utc = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+            val exdate = if (ev.rule == null) emptyList() else skipped.map { d ->
+                val at = if (clock != null) d.date.atTime(clock.first, clock.second).atZone(zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime() else d.date.atStartOfDay()
+                at.format(utc)
+            }
+            if (exdate.isEmpty()) putNull(Events.EXDATE) else put(Events.EXDATE, exdate.joinToString(","))
         }
     }
 
-    fun rrule(r: Repetition, until: app.thisdog.model.Day?): String {
+    fun rrule(r: Repetition, until: app.thisdog.model.Day?, zone: ZoneId? = null): String {
         val base = when (r) {
             Repetition.WEEKLY -> "FREQ=WEEKLY"; Repetition.BIWEEKLY -> "FREQ=WEEKLY;INTERVAL=2"
             Repetition.MONTHLY -> "FREQ=MONTHLY"; Repetition.QUARTERLY -> "FREQ=MONTHLY;INTERVAL=3"
             Repetition.HALFYEARLY -> "FREQ=MONTHLY;INTERVAL=6"; Repetition.YEARLY -> "FREQ=YEARLY"
         }
         // Das Ende der Serie gilt einschließlich: bis zum Ende dieses Tages.
-        return until?.let { base + ";UNTIL=" + it.date.format(DateTimeFormatter.BASIC_ISO_DATE) + "T235959Z" } ?: base
+        return until?.let {
+            val end = if (zone == null) it.date.atTime(23, 59, 59) else it.date.atTime(23, 59, 59).atZone(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime()
+            base + ";UNTIL=" + end.format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'"))
+        } ?: base
     }
 }

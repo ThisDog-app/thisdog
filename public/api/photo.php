@@ -23,13 +23,22 @@ $path = photo_dir() . '/' . basename($f['file']);
 if (!is_file($path)) { http_response_code(404); exit; }
 
 header('Content-Type: image/webp');
-header('Cache-Control: ' . ($f['status'] === 'ok' ? 'public, max-age=2592000, immutable' : 'private, no-store'));
+// Einen Tag, nicht 30 Tage „immutable“: Ein gemeldetes Foto (etwa mit erkennbarer Person) verschwindet sonst nicht aus
+// Browser- und Proxy-Zwischenspeichern, auch wenn der Server es längst verbirgt (SRV-25).
+header('Cache-Control: ' . ($f['status'] === 'ok' ? 'public, max-age=86400' : 'private, no-store'));
 header('X-Content-Type-Options: nosniff');
 if (!empty($_GET['klein'])) {
-	$src = imagecreatefromwebp($path);
-	$k = 480 / max(imagesx($src), imagesy($src));
-	$dst = imagescale($src, (int) round(imagesx($src) * $k), (int) round(imagesy($src) * $k));
-	imagewebp($dst, null, 72);
+	// Die kleine Fassung einmal rechnen und neben das Original legen – früher skalierte jeder Aufruf neu (SRV-23).
+	$small = $path . '.klein.webp';
+	if (!is_file($small)) {
+		$src = imagecreatefromwebp($path);
+		$k = 480 / max(imagesx($src), imagesy($src));
+		$dst = imagescale($src, (int) round(imagesx($src) * $k), (int) round(imagesy($src) * $k));
+		$tmp = $small . '.' . bin2hex(random_bytes(4));
+		if (imagewebp($dst, $tmp, 72)) @rename($tmp, $small); else @unlink($tmp);
+	}
+	if (is_file($small)) { readfile($small); exit; }
+	http_response_code(500);
 	exit;
 }
 readfile($path);

@@ -17,6 +17,14 @@ struct ProfileEditor: View {
     @State private var birth = Date()
     @State private var weight = ""
     @State private var target = ""
+    /// Der Stand nach dem Öffnen – nur mit Änderungen fragt „Abbrechen“ nach, und Wegwischen ist gesperrt.
+    @State private var opened: [String]?
+    @State private var confirmsDiscard = false
+
+    private var snapshot: [String] {
+        [String(describing: profile), String(hasBirth), hasBirth ? Day(date: birth).iso : "", weight, target]
+    }
+    private var hasChanges: Bool { opened.map { $0 != snapshot } ?? false }
 
     var body: some View {
         NavigationStack {
@@ -36,13 +44,19 @@ struct ProfileEditor: View {
                     if hasBirth { DatePicker("Geboren am", selection: $birth, in: ...Date(), displayedComponents: .date) }
                 } footer: { Text("Daraus entstehen Alter, Lebensphase und der Geburtstag im Kalender.") }
                 Section {
-                    LabeledContent("Gewicht") { TextField("kg", text: $weight).keyboardType(.decimalPad).multilineTextAlignment(.trailing) }
-                    LabeledContent("Wunschgewicht") { TextField("kg", text: $target).keyboardType(.decimalPad).multilineTextAlignment(.trailing) }
+                    LabeledContent("Gewicht") { KgField(text: $weight) }
+                    LabeledContent("Wunschgewicht") { KgField(text: $target) }
                     Picker("Aktivität", selection: $profile.activity) {
                         ForEach(DogProfile.activities, id: \.0) { Text($0.1).tag($0.0) }
                     }
-                } footer: { Text("Grundlage für Futtermenge und Wasserbedarf.") }
-                Section("Tierarzt") {
+                } footer: {
+                    if !Self.valid(weight) || !Self.valid(target) {
+                        Text("Bitte ein Gewicht zwischen 0,1 und 150 kg eintragen.").foregroundStyle(Palette.danger)
+                    } else {
+                        Text("Grundlage für Futtermenge und Wasserbedarf.")
+                    }
+                }
+                Section("Tierarztpraxis") {
                     TextField("Praxis", text: $profile.vetName)
                     TextField("Telefon", text: $profile.vetPhone).keyboardType(.phonePad)
                 }
@@ -54,23 +68,39 @@ struct ProfileEditor: View {
                 Section {
                     Toggle("Trägt einen AirTag oder Tracker", isOn: $profile.tracker)
                 } footer: { Text("Dann öffnet ein Button bei Gassi die App „Wo ist?“.") }
-                Section("Besonderheiten") {
-                    TextField("Unverträglichkeiten, Vorerkrankungen", text: $profile.allergies, axis: .vertical).lineLimit(2...6)
-                }
+                Section {
+                    TextField("Allergien, Unverträglichkeiten, Vorerkrankungen", text: $profile.allergies, axis: .vertical).lineLimit(2...6)
+                } header: { Text("Wichtig") } footer: { Text("Steht auch im Notfallpass.") }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(store.hasProfile ? String(localized: "Profil bearbeiten") : String(localized: "Hund anlegen")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Speichern"), disabled: profile.name.trimmingCharacters(in: .whitespaces).isEmpty) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
             }
             .onAppear {
+                guard opened == nil else { return }
                 if let b = profile.birthDay { hasBirth = true; birth = b.date }
                 weight = profile.weightKg.map(DogScreen.kg) ?? ""
                 target = profile.targetWeightKg.map(DogScreen.kg) ?? ""
+                opened = snapshot
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, save: {
+            guard canSave else { return false }
+            save()
+            return true
+        }) { dismiss() }
+    }
+
+    private var canSave: Bool {
+        !profile.name.trimmingCharacters(in: .whitespaces).isEmpty && Self.valid(weight) && Self.valid(target)
+    }
+
+    /// Leer oder ein Gewicht, das ThisDog annimmt – sonst sagt der Editor es, statt es still zu verwerfen.
+    static func valid(_ s: String) -> Bool {
+        s.trimmingCharacters(in: .whitespaces).isEmpty || number(s) != nil
     }
 
     static func number(_ s: String) -> Double? {
@@ -100,28 +130,67 @@ struct WeightEditor: View {
     @State private var text = ""
     @State private var day = Date()
     @FocusState private var focused: Bool
+    /// Ein vertippter Eintrag aus dem Verlauf, der gelöscht werden soll (nach Rückfrage).
+    @State private var deleting: WeightEntry?
+    @State private var confirmsDiscard = false
 
     var body: some View {
         NavigationStack {
             Form {
-                LabeledContent("Gewicht") {
-                    TextField("kg", text: $text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).focused($focused)
+                Section {
+                    LabeledContent("Gewicht") {
+                        HStack(spacing: 4) {
+                            TextField("0", text: $text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).focused($focused)
+                            Text("kg").foregroundStyle(Palette.ink2)
+                        }
+                    }
+                    DatePicker("Am", selection: $day, in: ...Date(), displayedComponents: .date)
+                } footer: {
+                    if !ProfileEditor.valid(text) {
+                        Text("Bitte ein Gewicht zwischen 0,1 und 150 kg eintragen.").foregroundStyle(Palette.danger)
+                    }
                 }
-                DatePicker("Am", selection: $day, in: ...Date(), displayedComponents: .date)
+                let past = store.weights.sorted { $0.d > $1.d }
+                if !past.isEmpty {
+                    Section {
+                        ForEach(past.prefix(20), id: \.d) { w in
+                            HStack {
+                                Text("\(DogScreen.kg(w.kg)) kg").foregroundStyle(Palette.ink)
+                                Spacer()
+                                Text(Day(iso: w.d)?.shortText ?? w.d).foregroundStyle(Palette.ink2)
+                                Button { deleting = w } label: { LineIcon("muell", size: 18) }
+                                    .buttonStyle(.symbol(outlined: false))
+                                    .accessibilityLabel(String(localized: "Eintrag vom \(Day(iso: w.d)?.shortText ?? w.d) löschen"))
+                            }
+                        }
+                    } header: { Text("Bisher eingetragen") }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(String(localized: "Gewicht eintragen")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Speichern"), disabled: ProfileEditor.number(text) == nil) {
-                    if let kg = ProfileEditor.number(text) { store.saveWeight(kg, on: Day(date: day)) }
-                    dismiss()
-                }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if text.isEmpty { dismiss() } else { confirmsDiscard = true } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: ProfileEditor.number(text) == nil) { _ = save() }
             }
             .onAppear { focused = true }
+            .confirmationDialog("Gewicht löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { w in
+                Button("Löschen", role: .destructive) { store.deleteWeight(day: w.d) }
+            } message: { w in
+                Text("\(DogScreen.kg(w.kg)) kg vom \(Day(iso: w.d)?.shortText ?? w.d) verschwindet aus dem Verlauf – im ganzen Rudel.")
+            }
         }
-        .tint(Palette.accent)
-        .presentationDetents([.medium])
+        .tint(Palette.accentText)
+        .presentationDetents([.medium, .large])
+        .discardGuard(hasChanges: !text.isEmpty, confirm: $confirmsDiscard, save: { save() }) { dismiss() }
+    }
+
+    /// `false` ohne gültiges Gewicht (der Hinweis steht unter dem Feld).
+    private func save() -> Bool {
+        guard let kg = ProfileEditor.number(text) else { return false }
+        store.saveWeight(kg, on: Day(date: day))
+        dismiss()
+        return true
     }
 }
 
@@ -144,6 +213,16 @@ struct HealthEditor: View {
     @State private var hasNext = false
     @State private var next = Date()
     @State private var confirmsDelete = false
+    /// Medikament: Uhrzeiten der Gaben („HH:mm“).
+    @State private var times: [String] = []
+    @State private var opened: [String]?
+    @State private var confirmsDiscard = false
+
+    private var snapshot: [String] {
+        [title, detail, Day(date: date).iso, String(hasNext), hasNext ? Day(date: next).iso : ""] + times
+    }
+    private var hasChanges: Bool { opened.map { $0 != snapshot } ?? false }
+    private var isMedication: Bool { if case .medication = item { true } else { false } }
 
     private var isNew: Bool {
         switch item {
@@ -157,7 +236,7 @@ struct HealthEditor: View {
         switch item {
         case .vaccination: (String(localized: "Impfung"), String(localized: "z. B. Tollwut, SHPPi"), String(localized: "Notiz"), String(localized: "Geimpft am"), String(localized: "Nächste fällig"))
         case .deworming: (String(localized: "Entwurmung"), String(localized: "Präparat, z. B. Milbemax"), nil, String(localized: "Am"), String(localized: "Nächste fällig"))
-        case .medication: (String(localized: "Medikament"), String(localized: "z. B. Schmerzmittel"), String(localized: "Dosierung, z. B. 1 Tablette morgens"), String(localized: "Von"), String(localized: "Bis"))
+        case .medication: (String(localized: "Medikament"), String(localized: "Name, z. B. Schmerzmittel"), String(localized: "Dosierung, z. B. 1 Tablette morgens"), String(localized: "Gabe ab"), String(localized: "Enddatum"))
         }
     }
 
@@ -171,27 +250,54 @@ struct HealthEditor: View {
                 Section {
                     DatePicker(labels.date, selection: $date, displayedComponents: .date)
                     Toggle(labels.next, isOn: $hasNext.animation())
-                    if hasNext { DatePicker(labels.next, selection: $next, in: date..., displayedComponents: .date) }
+                    if hasNext {
+                        DatePicker(isMedication ? String(localized: "Gabe endet am") : String(localized: "Fällig am"),
+                                   selection: $next, in: date..., displayedComponents: .date)
+                    }
                 } footer: {
                     if case .medication = item {} else { Text("Die Fälligkeit erscheint im Kalender und unter „Was ansteht“.") }
                 }
+                if case .medication = item {
+                    Section {
+                        ForEach(times.indices, id: \.self) { i in
+                            DatePicker("Gabe \(i + 1)", selection: timeBinding(i), displayedComponents: .hourAndMinute)
+                        }
+                        .onDelete { times.remove(atOffsets: $0) }
+                        Button { addTime() } label: { Label("Uhrzeit hinzufügen", icon: "plus") }
+                    } header: { Text("Uhrzeiten") } footer: {
+                        Text(times.isEmpty
+                             ? String(localized: "Mit Uhrzeiten steht jede Gabe unter „Heute“ zum Abhaken, und ThisDog erinnert daran.")
+                             : String(localized: "Jede Gabe steht unter „Heute“ zum Abhaken. Zum Entfernen nach links wischen."))
+                    }
+                }
                 if !isNew {
-                    Section { Button("Löschen", role: .destructive) { confirmsDelete = true } }
+                    Section {
+                        Button("Löschen", role: .destructive) { confirmsDelete = true }
+                            .foregroundStyle(Palette.danger)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(isNew ? String(localized: "\(labels.title) hinzufügen") : labels.title) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Speichern")) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                // Ein Medikament ohne Namen hieße nur „Medikament“ – unter „Heute“ wüsste niemand, was zu geben ist.
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { delete() }
             }
-            .onAppear(perform: load)
+            .onAppear { if opened == nil { load(); opened = snapshot } }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, save: {
+            guard canSave else { return false }
+            save()
+            return true
+        }) { dismiss() }
     }
+
+    private var canSave: Bool { !(isMedication && title.trimmingCharacters(in: .whitespaces).isEmpty) }
 
     private func load() {
         func set(_ t: String, _ d: String, _ day: String, _ nx: String) {
@@ -204,8 +310,22 @@ struct HealthEditor: View {
         case .deworming(let d):
             set(d.product, "", d.date, d.next)
             if Day(iso: d.next) == nil { next = date.addingTimeInterval(91 * 86400) }
-        case .medication(let m): set(m.name, m.dose, m.from, m.to)
+        case .medication(let m): set(m.name, m.dose, m.from, m.to); times = m.times
         }
+    }
+
+    private func timeBinding(_ i: Int) -> Binding<Date> {
+        Binding(get: {
+            guard times.indices.contains(i), let (h, m) = SystemCalendar.clock(times[i]) else { return HandoverEditor.at(8, 0) }
+            return HandoverEditor.at(h, m)
+        }, set: { if times.indices.contains(i) { times[i] = HandoverEditor.clock($0) } })
+    }
+
+    /// Die erste Gabe um acht, jede weitere zwölf Stunden später (höchstens 22 Uhr).
+    private func addTime() {
+        let last = times.compactMap(SystemCalendar.clock).max { $0.0 * 60 + $0.1 < $1.0 * 60 + $1.1 }
+        let h = last.map { min(22, $0.0 + 12) } ?? 8
+        times.append(String(format: "%02d:%02d", h, last?.1 ?? 0))
     }
 
     private func save() {
@@ -214,7 +334,10 @@ struct HealthEditor: View {
         switch item {
         case .vaccination(var v): v.name = t; v.notes = detail; v.date = d; v.next = nx; store.save(v)
         case .deworming(var x): x.product = t; x.date = d; x.next = nx; store.save(x)
-        case .medication(var m): m.name = t; m.dose = detail; m.from = d; m.to = nx; store.save(m)
+        case .medication(var m):
+            m.name = t; m.dose = detail; m.from = d; m.to = nx
+            m.times = Array(Set(times)).sorted()
+            store.save(m)
         }
         dismiss()
     }
@@ -229,3 +352,15 @@ struct HealthEditor: View {
     }
 }
 
+
+/// Ein Gewichtsfeld mit fester Einheit dahinter – „kg“ steht nicht nur als Platzhalter da.
+private struct KgField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("0", text: $text).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            Text("kg").foregroundStyle(Palette.ink2)
+        }
+    }
+}

@@ -17,8 +17,10 @@ struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConvertible {
 
     /// Liest „JJJJ-MM-TT“; alles andere ergibt `nil`.
     init?(iso: String) {
-        let parts = iso.split(separator: "-")
-        guard parts.count == 3,
+        // Streng wie Android: genau „JJJJ-MM-TT“ mit Ziffern, kein „2026-1-5“ und kein „+2026-01-05“.
+        let parts = iso.split(separator: "-", omittingEmptySubsequences: false)
+        guard iso.count == 10, parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              iso.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == "-") }),
               let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
               (1...12).contains(m), d >= 1, d <= Day.daysIn(year: y, month: m)
         else { return nil }

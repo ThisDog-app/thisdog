@@ -34,7 +34,10 @@ function partner_until(string $day): ?int
 /** Abgelehnte Fotos: Datei und Eintrag weg. */
 function drop_rejected(PDO $pdo): void
 {
-	foreach ($pdo->query("SELECT id, file FROM place_photos WHERE status = 'rejected'") as $r) @unlink(photo_dir() . '/' . basename($r['file']));
+	foreach ($pdo->query("SELECT id, file FROM place_photos WHERE status = 'rejected'") as $r) {
+		@unlink(photo_dir() . '/' . basename($r['file']));
+		@unlink(photo_dir() . '/' . basename($r['file']) . '.klein.webp');
+	}
 	$pdo->exec("DELETE FROM place_photos WHERE status = 'rejected'");
 	$pdo->exec('DELETE FROM place_photo_reports WHERE photo_id NOT IN (SELECT id FROM place_photos)');
 }
@@ -232,6 +235,8 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
+// Das Kartenskript läuft mit der Admin-Sitzung: nur genau diese Datei (integrity) von unpkg, sonst nur Eigenes (SRV-11).
+header("Content-Security-Policy: script-src 'self' 'unsafe-inline' https://unpkg.com; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 
 $regionen = [];
 if (is_file(data_file('places.sqlite'))) {
@@ -254,7 +259,7 @@ foreach ($pdo->query('SELECT place_id, reason, COUNT(*) AS n, MAX(created_at) AS
 foreach ($meldungen as &$m) $m['ort'] = place_lookup($pdo, $m['id']);
 unset($m);
 
-// Orte von Nutzern, noch nicht durchgesehen.
+// Orte von Nutzer:innen, noch nicht durchgesehen.
 $neu = $pdo->query('SELECT o.*, (SELECT COUNT(*) FROM own_places x WHERE x.created_by = o.created_by AND x.by_user = 1) AS vom_konto
 	FROM own_places o WHERE o.by_user = 1 AND o.reviewed_at IS NULL ORDER BY o.created_at DESC LIMIT 100')->fetchAll();
 $wann = fn(int $t) => date('j.n.Y, H:i', $t);
@@ -296,7 +301,7 @@ $erkunder = $pdo->query("SELECT s.account_id, a.email, (SELECT COUNT(*) FROM pla
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Eigene Orte – ThisDog</title>
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
 <style>
 	:root {
 		--paper: #f6f6f8; --surface: #ffffff; --ink: #241e2b; --ink-2: #5d5566; --ink-3: #a29caf;
@@ -324,7 +329,7 @@ $erkunder = $pdo->query("SELECT s.account_id, a.email, (SELECT COUNT(*) FROM pla
 	.haken { display: flex; gap: 16px; margin-top: 12px; font-size: 14px; }
 	.haken label { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 14px; }
 	button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 10px 18px; cursor: pointer; }
-	button.haupt { background: var(--accent); color: #fff; width: 100%; margin-top: 16px; }
+	button.haupt { background: var(--accent); color: #241e2b; width: 100%; margin-top: 16px; }
 	button.leise { background: var(--soft); color: var(--accent); }
 	button:disabled { opacity: .45; cursor: default; }
 	.ort { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: 13px; }
@@ -339,7 +344,7 @@ $erkunder = $pdo->query("SELECT s.account_id, a.email, (SELECT COUNT(*) FROM pla
 	.fotogitter { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-top: 8px; }
 	.foto { display: flex; flex-direction: column; gap: 4px; font-size: 14px; } .foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; display: block; }
 	.foto button { margin: 4px 6px 0 0; }
-	button.haupt2 { background: var(--accent); color: #fff; padding: 6px 14px; font-size: 13.5px; }
+	button.haupt2 { background: var(--accent); color: #241e2b; padding: 6px 14px; font-size: 13.5px; }
 	button.leise { padding: 6px 14px; font-size: 13.5px; }
 	.zeile { display: flex; flex-wrap: wrap; gap: 10px; } .zeile input { flex: 1 1 200px; }
 	input[type=email], input[type=date] { width: 100%; font: inherit; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
@@ -487,7 +492,7 @@ $partner = $pdo->query("SELECT s.*, (SELECT COALESCE(SUM(views), 0) FROM sponsor
 </section>
 
 <section class="feld liste" id="erkunder">
-	<h2>Erkunder</h2>
+	<h2>Erkunder:innen</h2>
 	<p>Wer hier steht, sieht in der App auf jeder Ortsseite „Vor Ort prüfen“.</p>
 	<form id="erkunder-neu" class="zeile"><input type="text" id="erkunder-mail" placeholder="E-Mail-Adresse des Kontos" autocomplete="off"><button class="haupt2">Hinzufügen</button></form>
 	<div class="meldung" id="erkunder-meldung" role="status"></div>
@@ -522,7 +527,7 @@ $partner = $pdo->query("SELECT s.*, (SELECT COALESCE(SUM(views), 0) FROM sponsor
 </section>
 
 <section class="feld liste" id="neu-von-nutzern">
-	<h2>Neu von Nutzern</h2>
+	<h2>Neu von Nutzer:innen</h2>
 	<?php if (!$neu): ?><p class="leer">Nichts Neues.</p><?php else: ?>
 	<table><thead><tr><th>Ort</th><th>Art</th><th>Eingetragen</th><th></th></tr></thead><tbody>
 	<?php foreach ($neu as $o): ?>
@@ -549,7 +554,7 @@ $partner = $pdo->query("SELECT s.*, (SELECT COALESCE(SUM(views), 0) FROM sponsor
 </p>
 </div>
 
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script>
 const ARTEN = <?= json_encode(array_column($arten, 'label', 'key'), JSON_UNESCAPED_UNICODE) ?>;
 const dunkel = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -636,7 +641,7 @@ karte.on('click', e => {
 	$('name').focus();
 });
 
-// Prüfungen, Fotos, Erkunder: ein Button, eine Aktion; danach verschwindet der Eintrag.
+// Prüfungen, Fotos, Erkunder:innen: ein Button, eine Aktion; danach verschwindet der Eintrag.
 for (const el of document.querySelectorAll('#pruefungen tbody tr, #fotos .foto, #erkunder tbody tr')) {
 	const show = el.querySelector('.zeigen');
 	if (show) show.onclick = () => el.dataset.lat && karte.flyTo({ center: [+el.dataset.lon, +el.dataset.lat], zoom: 17 });
@@ -648,10 +653,10 @@ for (const el of document.querySelectorAll('#pruefungen tbody tr, #fotos .foto, 
 $('erkunder-neu').addEventListener('submit', async e => {
 	e.preventDefault();
 	try { await post('scout_add', { email: $('erkunder-mail').value }); location.reload(); }
-	catch (err) { $('erkunder-meldung').textContent = err.message === 'unknown_account' ? 'Zu dieser Adresse gibt es kein Konto. Wer Erkunder wird, meldet sich zuerst in der App an.' : 'Nicht gespeichert.'; }
+	catch (err) { $('erkunder-meldung').textContent = err.message === 'unknown_account' ? 'Zu dieser Adresse gibt es kein Konto. Wer Erkunder:in wird, meldet sich zuerst in der App an.' : 'Nicht gespeichert.'; }
 });
 
-// Gemeldet und Neu von Nutzern: Zeile antippen zeigt den Ort, die Buttons erledigen ihn.
+// Gemeldet und Neu von Nutzer:innen: Zeile antippen zeigt den Ort, die Buttons erledigen ihn.
 for (const tr of document.querySelectorAll('#gemeldet tbody tr, #neu-von-nutzern tbody tr, #partner tbody tr')) {
 	tr.querySelector('.zeigen').onclick = () => tr.dataset.lat && karte.flyTo({ center: [+tr.dataset.lon, +tr.dataset.lat], zoom: 17 });
 	for (const b of tr.querySelectorAll('button')) b.onclick = async () => {

@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftUI
 
 /// Das Gesundheitstagebuch im Reiter Gesundheit: was auffiel, neueste zuerst, mit Foto und wer es eingetragen hat.
-/// „Für den Tierarzt“ fasst die letzten Monate als Text zusammen.
+/// „Für die Tierarztpraxis“ fasst die letzten Monate als Text zusammen.
 struct HealthDiarySection: View {
     @Environment(DogStore.self) private var store
     @Environment(Account.self) private var account
@@ -20,21 +20,15 @@ struct HealthDiarySection: View {
             HStack {
                 Text("Tagebuch").font(.display(22, weight: .semibold)).foregroundStyle(Palette.ink)
                 Spacer(minLength: 8)
-                Button { editing = HealthNote() } label: {
-                    LineIcon("plus", size: 22).foregroundStyle(Palette.accent)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.hoverEffect, Circle())
-                        .hoverEffect(.highlight)
-                }
-                .accessibilityLabel("Ins Tagebuch schreiben")
+                Button { editing = HealthNote() } label: { LineIcon("plus", size: 20) }
+                    .buttonStyle(.symbol)
+                    .accessibilityLabel("Ins Tagebuch schreiben")
             }
             if list.isEmpty {
-                Text("Erbrochen, humpelt, Zecke entfernt: kurz notiert, mit Datum und Foto. Beim Tierarzt hast du dann den Verlauf.")
-                    .font(.subheadline).foregroundStyle(Palette.ink3)
-                Button { editing = HealthNote() } label: {
-                    Text("Erster Eintrag").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                Text("Erbrochen, humpelt, Zecke entfernt: kurz notiert, mit Datum und Foto. In der Tierarztpraxis hast du dann den Verlauf.")
+                    .font(.subheadline).foregroundStyle(Palette.ink2)
+                Button("Erster Eintrag") { editing = HealthNote() }
+                    .buttonStyle(.secondary)
             } else {
                 VStack(spacing: 0) {
                     ForEach(visible) { note in
@@ -50,12 +44,13 @@ struct HealthDiarySection: View {
                         Button(shownAll ? String(localized: "Weniger zeigen") : String(localized: "Alle \(list.count) Einträge")) {
                             withAnimation(.snappy) { shownAll.toggle() }
                         }
-                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.textLink)
                     }
                     Spacer(minLength: 0)
                     ShareLink(item: Self.vetSummary(list, dog: store.profile.name)) {
-                        Label("Für den Tierarzt", icon: "teilen").font(.subheadline.weight(.semibold))
+                        Label("Für die Tierarztpraxis", icon: "teilen")
                     }
+                    .buttonStyle(.textLink)
                 }
             }
         }
@@ -93,12 +88,20 @@ struct HealthDiarySection: View {
     }
 
     /// Als Text zum Weiterleiten oder Vorlesen: die letzten zwölf Monate, älteste zuerst – so liest man einen Verlauf.
-    static func vetSummary(_ notes: [HealthNote], dog: String, today: Day = .today) -> String {
+    /// Das Datum steht im Zahlenformat der Systemsprache („15.11.2026“, „11/15/2026“): `pattern` kommt aus der Vorlage
+    /// „ddMMyyyy“ (ICU), auf Android aus derselben Vorlage – so sehen beide Texte gleich aus.
+    static func vetSummary(_ notes: [HealthNote], dog: String, today: Day = .today,
+                           pattern: String = DateFormatter.dateFormat(fromTemplate: "ddMMyyyy", options: 0, locale: .current) ?? "dd.MM.yyyy",
+                           locale: Locale = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = locale
+        f.dateFormat = pattern
         let since = today.adding(months: -12)
         let lines = notes.filter { ($0.day ?? today) >= since }
             .sorted { ($0.d, $0.time) < ($1.d, $1.time) }
             .map { n -> String in
-                let date = n.day?.date.formatted(date: .numeric, time: .omitted) ?? n.d
+                let date = n.day.map { f.string(from: $0.date) } ?? n.d
                 let head = [date, n.time.isEmpty ? nil : n.time].compactMap { $0 }.joined(separator: " ")
                 let what = [n.tags.joined(separator: ", "), n.text].filter { !$0.isEmpty }.joined(separator: ": ")
                 return "\(head) – \(what)\(n.photo == nil ? "" : String(localized: " (Foto in der App)"))"
@@ -121,6 +124,11 @@ struct HealthNoteEditor: View {
     @State private var takesPhoto = false
     @State private var photoFailed = false
     @State private var confirmsDelete = false
+    @State private var opened: [String]?
+    @State private var confirmsDiscard = false
+
+    private var snapshot: [String] { [String(describing: draft), String(withTime), date.formatted(.iso8601)] }
+    private var hasChanges: Bool { opened.map { $0 != snapshot } ?? false }
 
     private var isNew: Bool { !store.notes.contains { $0.id == note.id } }
     private var canSave: Bool { !draft.tags.isEmpty || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.photo != nil }
@@ -135,7 +143,7 @@ struct HealthNoteEditor: View {
                             Button { toggle(tag) } label: {
                                 Text(tag).font(.subheadline.weight(.medium))
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .foregroundStyle(on ? Color.white : Palette.ink)
+                                    .foregroundStyle(on ? Palette.onAccent : Palette.ink)
                                     .background(on ? Palette.accent : Palette.paper, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -155,23 +163,23 @@ struct HealthNoteEditor: View {
                         Image(uiImage: img).resizable().scaledToFit()
                             .frame(maxHeight: 260)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Button("Foto entfernen", role: .destructive) { draft.photo = nil }
+                        Button("Foto entfernen", role: .destructive) { draft.photo = nil }.foregroundStyle(Palette.danger)
                     } else {
                         Button { takesPhoto = true } label: { Label("Foto aufnehmen", icon: "kamera") }
                         PhotosPicker(selection: $photoItem, matching: .images, preferredItemEncoding: .compatible) { Label("Aus der Mediathek", icon: "foto") }
                     }
-                    if photoFailed { Text("Dieses Foto ließ sich nicht verwenden.").foregroundStyle(Palette.kind(.health)) }
+                    if photoFailed { Text("Dieses Foto ließ sich nicht verwenden.").foregroundStyle(Palette.danger) }
                 } header: { Text("Foto") } footer: {
-                    Text("Ausschlag, Wunde, Häufchen: Ein Foto sagt dem Tierarzt oft mehr. Es wird verschlüsselt mit dem Rudel geteilt.")
+                    Text("Ausschlag, Wunde, Häufchen: Ein Foto sagt in der Tierarztpraxis oft mehr. Es wird verschlüsselt mit dem Rudel geteilt.")
                 }
                 if !isNew {
-                    Section { Button("Eintrag löschen", role: .destructive) { confirmsDelete = true } }
+                    Section { Button("Eintrag löschen", role: .destructive) { confirmsDelete = true }.foregroundStyle(Palette.danger) }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(isNew ? String(localized: "Neuer Eintrag") : String(localized: "Eintrag")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
                 BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
@@ -186,9 +194,14 @@ struct HealthNoteEditor: View {
                     use(img)
                 }
             }
-            .onAppear(perform: load)
+            .onAppear { if opened == nil { load(); opened = snapshot } }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, save: {
+            guard canSave else { return false }
+            save()
+            return true
+        }) { dismiss() }
     }
 
     private func toggle(_ tag: String) {

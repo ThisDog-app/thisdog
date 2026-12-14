@@ -55,7 +55,8 @@ object Sealing {
     fun recordContext(pack: Int, kind: String, id: String) = "thisdog/record/$pack/$kind/$id"
     fun friendContext(what: String, from: Int, to: Int) = "thisdog/friend/$what/$from/$to"
 
-    private fun sealBytes(plain: ByteArray, key: ByteArray, context: String, fixedNonce: ByteArray?): ByteArray {
+    // Auch für die Hülle um den Schlüssel einer kurzen Einladung (InviteSecret): dasselbe „combined“-Format.
+    internal fun sealBytes(plain: ByteArray, key: ByteArray, context: String, fixedNonce: ByteArray? = null): ByteArray {
         val nonce = fixedNonce ?: ByteArray(NONCE).also { random.nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
@@ -63,7 +64,7 @@ object Sealing {
         return nonce + c.doFinal(plain)
     }
 
-    private fun openBytes(data: ByteArray, key: ByteArray, context: String): ByteArray {
+    internal fun openBytes(data: ByteArray, key: ByteArray, context: String): ByteArray {
         if (data.size < NONCE + 16) throw CannotOpen()
         return try {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -75,7 +76,7 @@ object Sealing {
         }
     }
 
-    // Schlüssel als Text für den Einladungslink (#k=…): Base64url ohne Auffüllung.
+    // Schlüssel als Text für den alten Einladungslink (#k=…) und die Freundschaftsschlüssel: Base64url ohne Auffüllung.
     fun encodeKey(key: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(key)
 
     fun decodeKey(text: String): ByteArray? =

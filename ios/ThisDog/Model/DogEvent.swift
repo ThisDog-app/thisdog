@@ -31,6 +31,12 @@ enum Repetition: String, Codable, CaseIterable, Sendable {
 
 /// Ein eigener Termin, wie ihn die Web-App gespeichert hat und `api/sync.php` abgleicht
 /// (Art „event“). Leere Zeichenketten statt `nil`, damit die Nutzlast gleich aussieht.
+///
+/// Ausnahmen einer Serie („nur dieser Termin“) sind ebenfalls Termine, mit fester Kennung `<Serie>@<JJJJ-MM-TT>`
+/// (der Tag, an dem das Vorkommen laut Regel läge). Leerer `start`: Das Vorkommen ist abgesagt. Sonst ersetzt die
+/// Ausnahme das Vorkommen mit eigenem Titel, Tag, Uhrzeit und Notiz. Ältere Fassungen sehen eine verschobene Ausnahme
+/// als zusätzlichen einmaligen Termin und eine Absage gar nicht (ohne Beginn kein Vorkommen) – nichts geht verloren.
+/// Gleiches Format auf Android; Beispiele in `tests/gemeinsam/serien.json`.
 struct DogEvent: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var title: String
@@ -85,6 +91,40 @@ struct DogEvent: Codable, Identifiable, Hashable, Sendable {
     var endDay: Day? { Day(iso: end) }
     var untilDay: Day? { Day(iso: repeatUntil) }
     var rule: Repetition? { Repetition(rawValue: repetition) }
+
+    // MARK: Ausnahmen einer Serie
+
+    /// Die Kennung der Ausnahme für das Vorkommen der Serie `series` am Tag `day`.
+    static func exceptionID(series: String, day: Day) -> String { "\(series)@\(day.iso)" }
+
+    /// Bei einer Ausnahme: zu welcher Serie sie gehört und welches Vorkommen (Tag laut Regel) sie ersetzt.
+    var exceptionOf: (series: String, day: Day)? {
+        guard let at = id.lastIndex(of: "@") else { return nil }
+        let series = String(id[..<at])
+        let rest = String(id[id.index(after: at)...])
+        // Streng „JJJJ-MM-TT“, wie auf Android.
+        guard !series.isEmpty, rest.count == 10, let day = Day(iso: rest), day.iso == rest else { return nil }
+        return (series, day)
+    }
+
+    var isException: Bool { exceptionOf != nil }
+    /// Eine Ausnahme ohne Beginn: Das Vorkommen fällt aus.
+    var isCancelled: Bool { isException && start.isEmpty }
+
+    /// Das Vorkommen am Tag `day` als einzelner Termin: Beginn `day`, gleiche Dauer, gleiche Regel (für die Anzeige).
+    func occurrence(on day: Day) -> DogEvent {
+        var e = self
+        e.start = day.iso
+        if let s = startDay, let last = endDay, last > s { e.end = day.adding(days: s.days(until: last)).iso } else { e.end = "" }
+        return e
+    }
+
+    /// Die Absage des Vorkommens `day` dieser Serie. Der Titel bleibt, damit „Neu im Rudel“ sagen kann, worum es geht.
+    func cancellation(on day: Day) -> DogEvent {
+        var e = DogEvent(id: DogEvent.exceptionID(series: id, day: day), title: title, start: day)
+        e.start = ""
+        return e
+    }
 
     /// Kennung im Format der Web-App: `evt_<Zeit base36><5 Zeichen>`.
     static func newID() -> String {

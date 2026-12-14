@@ -5,6 +5,7 @@ import SwiftUI
 struct RevierPanel: View {
     @Environment(DogStore.self) private var store
     @Environment(Account.self) private var account
+    @State private var deleting: CheckIn?
 
     var body: some View {
         let r = Revier(store.checkIns)
@@ -25,10 +26,17 @@ struct RevierPanel: View {
                 leash(Array(r.recent.prefix(12)))
             }
         }
+        .confirmationDialog(String(localized: "Check-in löschen?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { c in
+            Button(String(localized: "Check-in löschen"), role: .destructive) { store.removeCheckIn(c) }
+            Button(String(localized: "Behalten"), role: .cancel) {}
+        } message: { c in
+            Text("Der Besuch bei \(c.name) verschwindet aus dem Revier, auch für die anderen im Rudel.")
+        }
     }
 
     private func stat(_ n: Int, _ label: String) -> some View {
-        (Text("\(n) ").font(.display(22, weight: .bold)).foregroundStyle(Palette.accent) + Text(label).foregroundStyle(Palette.ink2))
+        (Text("\(n) ").font(.display(22, weight: .bold)).foregroundStyle(Palette.accentText) + Text(label).foregroundStyle(Palette.ink2))
     }
 
     private func badges(_ r: Revier) -> some View {
@@ -43,10 +51,13 @@ struct RevierPanel: View {
     private func badge(_ b: Revier.Badge, earned: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             LineIcon(b.symbol, size: 30).foregroundStyle(earned ? Palette.accent : Palette.ink3)
+            // Lange Titel („Entdeckungstour“) etwas kleiner statt mitten im Wort getrennt.
             Text(b.title).font(.subheadline.weight(.semibold)).foregroundStyle(earned ? Palette.ink : Palette.ink2)
-            Text(b.detail).font(.caption).foregroundStyle(Palette.ink2).lineLimit(2)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            Text(b.detail).font(.caption).foregroundStyle(Palette.ink2).lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 130, alignment: .leading)
+        .frame(width: 152, alignment: .leading)
         .padding(12)
         .background(earned ? Palette.surface : Palette.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay { if !earned { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])) } }
@@ -75,7 +86,7 @@ struct RevierPanel: View {
                     Spacer()
                 }
                 .contextMenu {
-                    Button("Check-in löschen", menuIcon: "muell", role: .destructive) { store.removeCheckIn(c) }
+                    Button("Check-in löschen", menuIcon: "muell", role: .destructive) { deleting = c }
                 }
             }
         }

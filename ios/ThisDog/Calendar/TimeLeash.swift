@@ -107,6 +107,8 @@ struct TimeLeash: View {
     var onAdd: (Day) -> Void
     /// Wer den Termin eingetragen hat, wenn es jemand anderes im Rudel war.
     var author: (CalendarEntry) -> (name: String, image: UIImage?)? = { _ in nil }
+    /// Wer das Vorkommen übernimmt und wie viele Kommentare es hat.
+    var talk: (CalendarEntry) -> EntryTalk? = { _ in nil }
 
     @ScaledMetric(relativeTo: .footnote) private var dateHeight: CGFloat = 20
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 46
@@ -234,26 +236,39 @@ struct TimeLeash: View {
                     onAdd(node.day)
                 } label: {
                     Label("Termin anlegen", icon: "plus")
-                        .font(.body)
-                        .foregroundStyle(Palette.accent)
                 }
+                .buttonStyle(.textLink(.body))
                 .frame(height: rowHeight, alignment: .center)
             }
             ForEach(node.entries) { e in
+                let talk = talk(e)
                 Button {
                     onSelect(e)
                 } label: {
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 6) {
+                        // Das Symbol kommt aus dem Titel („Tierarzt“, „Hundeschule“ …), siehe EventSymbol.
+                        if let symbol = e.symbol {
+                            LineIcon(symbol, size: 20)
+                                .foregroundStyle(e.isEditable ? Palette.accent : Palette.ink3)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(e.plainTitle)
                                 .font(.display(17, weight: .medium, relativeTo: .body))
                                 .foregroundStyle(e.isEditable ? Palette.ink : Palette.ink2)
-                            if !meta(e).isEmpty {
-                                Text(meta(e)).font(.footnote).foregroundStyle(Palette.ink2)
+                                // Lieber etwas kleiner als abgeschnitten: Das Symbol davor kostet Breite.
+                                .minimumScaleFactor(0.85)
+                            if !meta(e, talk).isEmpty {
+                                Text(meta(e, talk)).font(.footnote).foregroundStyle(Palette.ink2)
                             }
                         }
                         Spacer(minLength: 0)
-                        if let who = author(e) {
+                        if let n = talk?.comments, n > 0 { CommentBadge(count: n) }
+                        // Gibt es eine Übernahme, zählt sie mehr als, wer den Termin eingetragen hat.
+                        if let who = talk?.taker {
+                            AvatarView(image: who.image, name: who.name, size: 22)
+                        } else if let who = author(e) {
                             AvatarView(image: who.image, name: who.name, size: 22)
                                 .accessibilityLabel("eingetragen von \(who.name)")
                         }
@@ -263,8 +278,10 @@ struct TimeLeash: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!e.isEditable)
-                .accessibilityLabel("\(dateLabel(node.day)), \(e.plainTitle), \(meta(e))")
+                // Feste Einträge (Zecken-Saison, Silvester …) öffnen ihren Ratgeber-Artikel.
+                .disabled(!e.isEditable && e.tipSlug.isEmpty)
+                .accessibilityLabel("\(dateLabel(node.day)), \(e.plainTitle), \(meta(e, talk))")
+                .accessibilityHint(!e.isEditable && !e.tipSlug.isEmpty ? String(localized: "Öffnet den Ratgeber") : "")
             }
         }
     }
@@ -287,12 +304,14 @@ struct TimeLeash: View {
         }
     }
 
-    private func meta(_ e: CalendarEntry) -> String {
-        var parts: [String] = []
+    private func meta(_ e: CalendarEntry, _ talk: EntryTalk?) -> String {
+        // Mit mehreren Hunden zuerst, zu welchem Hund der Eintrag gehört.
+        var parts: [String] = e.dogName.isEmpty ? [] : [e.dogName]
         if let t = e.timeText { parts.append(t) }
         if let u = e.untilText { parts.append(u) }
         if let r = e.repetition { parts.append(r.label.lowercasedFirst) }
-        if parts.isEmpty, !e.isEditable { parts.append(e.kind.label) }
+        if parts.count == (e.dogName.isEmpty ? 0 : 1), !e.isEditable { parts.append(e.kind.label) }
+        if let t = talk?.takeLine { parts.append(t) }
         return parts.joined(separator: ", ")
     }
 }

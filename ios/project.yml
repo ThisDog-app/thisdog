@@ -13,7 +13,7 @@ settings:
     # Texte kommen aus Shared/Localizable.xcstrings; Xcode sammelt neue Texte beim Bauen selbst ein.
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
-    CURRENT_PROJECT_VERSION: "13"
+    CURRENT_PROJECT_VERSION: "25"
 targets:
   ThisDog:
     type: application
@@ -68,6 +68,10 @@ targets:
         # Mitteilungen aus dem Rudel als Mitteilung einer Person (mit Bild).
         NSUserActivityTypes:
           - INSendMessageIntent
+        # Exportkontrolle (TestFlight/App Store fragt sonst bei jedem Build): ThisDog verschlüsselt nur mit
+        # Standardverfahren (AES-GCM über CryptoKit für die Ende-zu-Ende-Verschlüsselung, dazu HTTPS) und nichts Eigenes –
+        # „befreit“ (NO) – so in App Store Connect beim ersten Bau (18) bestätigt; Vertrieb in Frankreich vorerst nicht.
+        ITSAppUsesNonExemptEncryption: false
   ThisDogWidgets:
     type: app-extension
     platform: iOS
@@ -95,6 +99,8 @@ targets:
       - ThisDogNotifications
       - path: Shared/PackDirectory.swift
       - path: Shared/PersonNotification.swift
+      - path: Shared/PushText.swift
+      - path: Shared/Localizable.xcstrings
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.thisDog.notifications

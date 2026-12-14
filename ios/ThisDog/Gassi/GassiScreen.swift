@@ -6,12 +6,13 @@ import SwiftUI
 /// Eine angetippte Runde oder ein Ort erscheint in derselben Karte, nicht in einem eigenen Fenster.
 struct GassiScreen: View {
     @Environment(DogStore.self) private var store
+    @Environment(Dogs.self) private var dogs
     @Environment(Account.self) private var account
     @Environment(WalkRecorder.self) private var recorder
     @Environment(Router.self) private var router
 
     @State private var places: [Place] = []
-    /// Reiter „Adressen“: Tierärzte, Hundefriseure, Tierbedarf … und welche gerade offen ist.
+    /// Reiter „Adressen“: Tierärzt:innen, Hundefriseur:innen, Tierbedarf … und welche gerade offen ist.
     @State private var adressen = ServiceList()
     @State private var loadingPlaces = false
     /// Wo die Ziele zuletzt gesucht wurden. Wer sich weiter entfernt, bekommt eine neue Liste.
@@ -33,6 +34,20 @@ struct GassiScreen: View {
     @State private var showsChecks = false
     /// Unterwegs nicht noch einmal fragen, wenn „Später“ getippt wurde.
     @State private var dismissedNear: Set<String> = []
+    @State private var addsManual = false
+    /// Ohne Konto: erst erklären, dann ein Konto ohne E-Mail anlegen (Ort eintragen, Freunde einladen).
+    @State private var needsAccount = false
+    @State private var afterAccount: (() -> Void)?
+    /// „Runde starten“ bei abgelehntem Standort.
+    @State private var asksLocation = false
+    /// Eine Runde löschen (Rundendetail) oder einen Hund aus der Runde nehmen (Chip abwählen).
+    @State private var deletingWalk: Walk?
+    @State private var removingDog: (walk: Walk, dog: DogStore)?
+    @State private var editingWalk: Walk?
+    @State private var endingFriend: Friends.Friend?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Wer mitkommt (siehe `AlongPicker`).
+    @AppStorage("gassiHunde") private var alongSaved = ""
 
     var body: some View {
         stage
@@ -76,6 +91,40 @@ struct GassiScreen: View {
             }
         }
         .sheet(isPresented: $showsNearby) { NearbySheet() }
+        .sheet(isPresented: $addsManual) { ManualWalkSheet() }
+        .sheet(item: $editingWalk) { w in EditWalkSheet(walk: w) { edited in if shownWalk?.id == edited.id { shownWalk = edited } } }
+        .confirmationDialog(String(localized: "Freundschaft beenden?"), isPresented: Binding(get: { endingFriend != nil }, set: { if !$0 { endingFriend = nil } }),
+                            titleVisibility: .visible, presenting: endingFriend) { f in
+            Button(String(localized: "Freundschaft beenden"), role: .destructive) { Task { await account.friends.remove(f) } }
+            Button(String(localized: "Abbrechen"), role: .cancel) {}
+        } message: { _ in
+            Text("Ihr seht euch dann nicht mehr auf der Karte. Um wieder Freunde zu werden, braucht ihr eine neue Einladung.")
+        }
+        .accountNeeded($needsAccount) { afterAccount?(); afterAccount = nil }
+        .locationStartGate($asksLocation) { recorder.start() }
+        .confirmationDialog(String(localized: "Runde löschen?"), isPresented: Binding(get: { deletingWalk != nil }, set: { if !$0 { deletingWalk = nil } }),
+                            titleVisibility: .visible, presenting: deletingWalk) { w in
+            Button(String(localized: "Runde löschen"), role: .destructive) {
+                for s in dogs.dogs(of: w) { s.deleteWalk(id: w.id) }
+                if shownWalk?.id == w.id { show(nil) }
+                if finished?.id == w.id { finished = nil }
+            }
+            Button(String(localized: "Behalten"), role: .cancel) {}
+        } message: { w in
+            Text(dogs.dogs(of: w).count > 1 ? String(localized: "Die Runde verschwindet bei allen Hunden und für alle im Rudel – auch aus Woche und Abrechnung.")
+                                            : String(localized: "Die Runde verschwindet für alle im Rudel – auch aus Woche und Abrechnung."))
+        }
+        .confirmationDialog(String(localized: "Aus der Runde nehmen?"), isPresented: Binding(get: { removingDog != nil }, set: { if !$0 { removingDog = nil } }),
+                            titleVisibility: .visible) {
+            if let r = removingDog {
+                Button(String(localized: "\(dogs.name(of: r.dog)) herausnehmen"), role: .destructive) {
+                    withAnimation(.snappy) { r.dog.deleteWalk(id: r.walk.id) }
+                }
+            }
+            Button(String(localized: "Abbrechen"), role: .cancel) {}
+        } message: {
+            Text("Die Runde verschwindet dann bei diesem Hund, auch für die anderen in seinem Rudel.")
+        }
         .sheet(isPresented: $showsChecks) { MyChecksScreen() }
         // Prüfungen, die ohne Netz gemacht wurden, gehen raus; ob man Erkunder ist, sagt der Server.
         .task {
@@ -99,6 +148,11 @@ struct GassiScreen: View {
         // Von der Startseite: Dieser Ort soll aufgehen.
         .task(id: router.place?.id) {
             if let p = router.place { selected = p; router.place = nil }
+        }
+        // Von der Startseite: „Runde“ öffnet die Runden, eine Runde aus dem Rudel liegt gleich auf der Karte.
+        .task(id: router.walk?.id ?? router.reiter?.rawValue) {
+            if let w = router.walk { show(w) } else if let r = router.reiter { choose(r) }
+            router.walk = nil; router.reiter = nil
         }
         .sheet(isPresented: $addingPlace) {
             if let here = recorder.here {
@@ -171,18 +225,26 @@ struct GassiScreen: View {
                 VStack(spacing: 12) {
                     HeatBanner()
                     startButton
+                    if !recorder.runsOnWatch, selected == nil { AlongPicker() }
                     if recorder.runsOnWatch, selected == nil { reachableSection }
                     reiterLeiste
                 }
             } else {
                 VStack(alignment: .leading, spacing: 18) {
                     LiveStats(compact: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .overlay(alignment: .topTrailing) {
-                            // Klein und mit Rückfrage, auf Höhe von „Unterwegs“: Abbrechen ist die Ausnahme.
-                            Button("Abbrechen") { confirmsDiscard = true }
-                                .font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                            // Als eigenes Menü abgesetzt und mit Rückfrage: Abbrechen ist die Ausnahme.
+                            Button { confirmsDiscard = true } label: { LineIcon("kreuz", size: 18) }
+                                .buttonStyle(.symbol)
+                                .accessibilityLabel(String(localized: "Runde abbrechen"))
+                                .offset(y: -10)
                         }
+                    if recorder.isDenied {
+                        LocationOffNote(text: String(localized: "Standort ist aus: Es zählt nur die Zeit."))
+                    }
                     controls
+                    MarkButtons()
                     if selected == nil { reachableSection }
                 }
             }
@@ -206,40 +268,79 @@ struct GassiScreen: View {
         Button {
             closeFinished()
         } label: {
-            Text("Fertig").font(.headline).foregroundStyle(Palette.paper).frame(maxWidth: .infinity, minHeight: 34)
+            Text("Fertig")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Palette.ink)
-        .controlSize(.large)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.confirm)
     }
 
     /// Schließt die Zusammenfassung und speichert die Notiz, falls eine dazugekommen ist. Geändert wird nur die Notiz
     /// an der Runde, wie sie jetzt im Speicher liegt: Inzwischen gelöscht (auch im Rudel), bleibt sie gelöscht, und
     /// was ein anderes Gerät seither geändert hat, bleibt.
     private func closeFinished() {
-        if let finished, var current = store.walks.first(where: { $0.id == finished.id }),
-           finished.notes != current.notes {
-            current.notes = finished.notes
-            store.save(current)
+        // Die Notiz gehört zur Runde bei jedem Hund, der dabei war.
+        if let finished {
+            for s in dogs.dogs(of: finished) {
+                if var current = s.walks.first(where: { $0.id == finished.id }), finished.notes != current.notes {
+                    current.notes = finished.notes
+                    s.save(current)
+                }
+            }
         }
         finished = nil
+    }
+
+    /// Mit mehreren Hunden: wer bei der eben beendeten Runde dabei war. Jeder Hund bekommt die Runde in sein Rudel –
+    /// dieselbe Kennung, damit die Liste sie nur einmal zeigt. Einer bleibt immer.
+    @ViewBuilder
+    private func alongSection(_ walk: Walk) -> some View {
+        if dogs.hasSeveral {
+            let along = dogs.dogs(of: walk)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Wer war dabei?").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(dogs.stores) { s in
+                            let on = along.contains { $0 === s }
+                            Button {
+                                if !on { withAnimation(.snappy) { s.adopt(walk) } } else if along.count > 1 { removingDog = (walk, s) }
+                            } label: {
+                                Label(dogs.name(of: s), icon: on ? "haken" : "plus")
+                            }
+                            .buttonStyle(.level(on ? .secondary : .quiet, small: true))
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
     }
 
     private func finishedContent(_ walk: Walk) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Schöne Runde.")
                 .font(.display(28)).foregroundStyle(Palette.ink)
-            HStack(alignment: .top, spacing: 20) {
+            numbersLayout {
                 WalkNumber(label: String(localized: "Strecke"), value: WalkText.km(walk.meters), unit: "km")
                 WalkNumber(label: String(localized: "Zeit"), value: WalkText.clock(walk.seconds), unit: nil)
                 WalkNumber(label: String(localized: "Tempo"), value: WalkText.pace(walk.pace), unit: "/km")
             }
+            MarkSummary(walk: walk, store: diaryDog(of: walk), diary: !account.seesLess(diaryDog(of: walk)))
             TextField("Notiz, z. B. „Erstes Mal ohne Leine“", text: Binding(get: { finished?.notes ?? "" }, set: { finished?.notes = $0 }), axis: .vertical)
                 .padding(14)
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            alongSection(walk)
+            Button(String(localized: "Runde löschen")) { deletingWalk = walk }
+                .buttonStyle(.destructiveText)
+                .font(.subheadline.weight(.semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Wohin „Ins Tagebuch“ schreibt: der gewählte Hund, wenn er dabei war, sonst der erste, der dabei war.
+    private func diaryDog(of walk: Walk) -> DogStore {
+        let with = dogs.dogs(of: walk)
+        return with.first { $0 === store } ?? with.first ?? store
     }
 
     /// Bringt eine Runde auf die Karte (nil: wieder weg) und lässt die Karte dabei sichtbar.
@@ -255,22 +356,58 @@ struct GassiScreen: View {
         if detent != .middle { withAnimation(.snappy) { detent = .middle } }
     }
 
+    private func choose(_ r: GassiReiter) {
+        withAnimation(.snappy) {
+            reiter = r
+            selected = nil
+            adressen.selected = nil
+            shownWalk = nil
+            if detent == .peek { detent = .middle }
+        }
+    }
+
+    /// Fünf Reiter nebeneinander, solange sie lesbar sind. Ab großer Schrift laufen sie seitlich weiter, bei den
+    /// Barrierefreiheitsgrößen wird daraus ein Menü – „Adr… R… Fr…“ hilft niemandem.
+    @ViewBuilder
     private var reiterLeiste: some View {
-        ReiterLayout(spacing: 2) {
-            ForEach(GassiReiter.allCases) { r in
-                ReiterButton(title: r.title, on: reiter == r) {
-                    withAnimation(.snappy) {
-                        reiter = r
-                        selected = nil
-                        adressen.selected = nil
-                        shownWalk = nil
-                        if detent == .peek { detent = .middle }
+        if typeSize.isAccessibilitySize {
+            Menu {
+                Picker(String(localized: "Bereich"), selection: Binding(get: { reiter }, set: { choose($0) })) {
+                    ForEach(GassiReiter.allCases) { r in Text(r.title).tag(r) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(reiter.title).font(.headline).foregroundStyle(Palette.accentText)
+                    Spacer(minLength: 4)
+                    LineIcon("chevron-rechts", size: 16).rotationEffect(.degrees(90)).foregroundStyle(Palette.ink2)
+                }
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Palette.surface, in: Capsule())
+            }
+            .accessibilityLabel(String(localized: "Bereich: \(reiter.title)"))
+        } else if typeSize > .xLarge {
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(GassiReiter.allCases) { r in
+                        ReiterButton(title: r.title, on: reiter == r) { choose(r) }
+                            .fixedSize()
+                            .padding(.horizontal, 6)
                     }
                 }
+                .padding(3)
             }
+            .scrollIndicators(.hidden)
+            .background(Palette.surface, in: Capsule())
+        } else {
+            ReiterLayout(spacing: 2) {
+                ForEach(GassiReiter.allCases) { r in
+                    ReiterButton(title: r.title, on: reiter == r) { choose(r) }
+                }
+            }
+            .padding(3)
+            .background(Palette.surface, in: Capsule())
         }
-        .padding(3)
-        .background(Palette.surface, in: Capsule())
     }
 
     @ViewBuilder
@@ -296,6 +433,9 @@ struct GassiScreen: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+                // iPad hochkant: Name und Entfernung nicht an entgegengesetzten Rändern.
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -315,7 +455,7 @@ struct GassiScreen: View {
             if let here = recorder.here {
                 if places.isEmpty {
                     Text(loadingPlaces ? String(localized: "Ziele werden gesucht …") : String(localized: "In der Nähe ist nichts verzeichnet."))
-                        .font(.subheadline).foregroundStyle(Palette.ink3).padding(.vertical, 12)
+                        .font(.subheadline).foregroundStyle(Palette.ink2).padding(.vertical, 12)
                 }
                 ForEach(places.prefix(12)) { p in
                     Button { selected = p } label: { placeRow(p, here: here) }
@@ -323,24 +463,35 @@ struct GassiScreen: View {
                     if p.id != places.prefix(12).last?.id { Divider().overlay(Palette.line).padding(.leading, 46) }
                 }
                 Button {
-                    guard signedIn else { account.presentsPack = true; return }
+                    guard signedIn else { afterAccount = { addingPlace = true }; needsAccount = true; return }
                     addingPlace = true
                 } label: {
                     Label("Ort fehlt? Eintragen", icon: "plus")
-                        .font(.subheadline.weight(.semibold))
                 }
-                .padding(.top, 10)
+                .buttonStyle(.textLink)
+                .padding(.top, 6)
+            } else if recorder.isDenied {
+                LocationOffNote().padding(.vertical, 8)
+            } else if recorder.isAuthorized {
+                // Freigegeben, aber noch kein Standort: suchen statt „freigeben“ anzubieten.
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Standort wird gesucht …").font(.subheadline).foregroundStyle(Palette.ink2)
+                }
+                .padding(.vertical, 12)
             } else {
                 Button("Standort freigeben", icon: "ort") { recorder.locateOnce() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.level(.secondary))
+                    .padding(.vertical, 8)
             }
 
             if store.profile.tracker { findMy.padding(.top, 18) }
             if isScout {
                 Button { showsChecks = true } label: {
-                    Label("Meine Prüfungen", icon: "pruefung").font(.subheadline.weight(.semibold))
+                    Label("Meine Prüfungen", icon: "pruefung")
                 }
-                .padding(.top, 12)
+                .buttonStyle(.textLink)
+                .padding(.top, 8)
             }
             AsphaltSection().padding(.top, 28)
         }
@@ -352,8 +503,13 @@ struct GassiScreen: View {
             walkDetail(walk)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                WeekLeash(walks: store.walks)
-                let all = store.walks.sorted { $0.start > $1.start }
+                WeekLeash(walks: dogs.walks)
+                Button { addsManual = true } label: {
+                    Label("Runde nachtragen", icon: "plus")
+                }
+                .buttonStyle(.textLink)
+                .padding(.top, 8)
+                let all = dogs.walks.sorted { $0.start > $1.start }
                 if all.isEmpty {
                     Text("Noch keine Runden. Eure erste erscheint hier, sobald ihr unterwegs wart.")
                         .font(.subheadline).foregroundStyle(Palette.ink2).padding(.top, 24)
@@ -364,7 +520,10 @@ struct GassiScreen: View {
                     LazyVStack(spacing: 0) {
                         ForEach(all) { w in
                             Button { show(w) } label: {
-                                WalkRow(walk: w, by: account.name(of: store.changer(of: w)), walker: account.author(of: w, includeMe: true))
+                                let with = dogs.dogs(of: w)
+                                let home = with.first ?? store
+                                WalkRow(walk: w, by: account.name(of: home.changer(of: w), in: home), walker: account.author(of: w, in: home, includeMe: true),
+                                        dogs: dogs.hasSeveral ? with.map(dogs.name(of:)).joined(separator: ", ") : nil)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -380,16 +539,29 @@ struct GassiScreen: View {
     private func walkDetail(_ walk: Walk) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Breadcrumb(parent: String(localized: "Runden"), current: walk.startDate.formatted(date: .abbreviated, time: .omitted)) { show(nil) }
-            Text(walk.startDate.formatted(date: .long, time: .shortened))
+            Text(walk.startDate.formatted(date: .long, time: .shortened) + (walk.manual ? String(localized: ", nachgetragen") : ""))
                 .font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
-            HStack(alignment: .top, spacing: 20) {
+            if dogs.hasSeveral {
+                Text(dogs.dogs(of: walk).map(dogs.name(of:)).joined(separator: ", "))
+                    .font(.subheadline).foregroundStyle(Palette.ink2)
+            }
+            numbersLayout {
                 WalkNumber(label: String(localized: "Strecke"), value: WalkText.km(walk.meters), unit: "km")
                 WalkNumber(label: String(localized: "Zeit"), value: WalkText.clock(walk.seconds), unit: nil)
                 WalkNumber(label: String(localized: "Tempo"), value: WalkText.pace(walk.pace), unit: "/km")
             }
+            MarkSummary(walk: walk, store: diaryDog(of: walk), diary: !account.seesLess(diaryDog(of: walk)))
             if !walk.notes.isEmpty {
                 Text(walk.notes).font(.body).foregroundStyle(Palette.ink2)
             }
+            // Vergessen zu beenden, Testlauf: Zeit und Notiz lassen sich nachträglich richten, die ganze Runde löschen.
+            HStack(spacing: 12) {
+                Button { editingWalk = walk } label: { Label("Bearbeiten", icon: "stift") }
+                    .buttonStyle(.level(.secondary))
+                Button(String(localized: "Löschen")) { deletingWalk = walk }
+                    .buttonStyle(DestructiveButtonStyle(compact: true))
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -404,7 +576,7 @@ struct GassiScreen: View {
         return Array(places.filter { CheckIns.inReach($0, from: here) }.prefix(3))
     }
 
-    /// Unterwegs unter den Knöpfen: hier einchecken, ohne die Runde zu unterbrechen.
+    /// Unterwegs unter den Buttons: hier einchecken, ohne die Runde zu unterbrechen.
     @ViewBuilder
     private var reachableSection: some View {
         let list = reachable
@@ -425,13 +597,13 @@ struct GassiScreen: View {
                         .buttonStyle(.plain)
                         if let recent = CheckIns.recent(p, in: store.checkIns) {
                             Label(recent.date.formatted(date: .omitted, time: .shortened), icon: "haken")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accentText)
                                 .accessibilityLabel(String(localized: "Eingecheckt um \(recent.date.formatted(date: .omitted, time: .shortened))"))
                         } else {
                             Button { CheckIns.perform(p, store: store, account: account) } label: {
-                                Label("Einchecken", icon: "pin").font(.subheadline.weight(.semibold))
+                                Label("Einchecken", icon: "pin")
                             }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Palette.accent)
+                            .buttonStyle(.level(.secondary, small: true))
                             .sensoryFeedback(.success, trigger: store.checkIns.count)
                         }
                     }
@@ -463,14 +635,10 @@ struct GassiScreen: View {
                             .font(.subheadline).foregroundStyle(Palette.ink2)
                     }
                 }
-                HStack {
-                    Button { CheckIns.perform(p, store: store, account: account) } label: {
-                        Label("Einchecken", icon: "pin").font(.headline).frame(maxWidth: .infinity, minHeight: 30)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button("Später") { dismissedNear.insert(p.id) }.buttonStyle(.bordered).tint(Palette.ink2)
+                ViewThatFits(in: .horizontal) {
+                    HStack { nearButtons(p) }
+                    VStack { nearButtons(p) }
                 }
-                .controlSize(.large).buttonBorderShape(.capsule)
             }
             .padding(16)
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -478,6 +646,17 @@ struct GassiScreen: View {
             .padding(.horizontal, 12)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+
+    @ViewBuilder
+    private func nearButtons(_ p: Place) -> some View {
+        // Etwas kleiner als sonst: Die Karte liegt über der Karte und soll das Blatt nicht verdecken.
+        Button { CheckIns.perform(p, store: store, account: account) } label: {
+            Label("Einchecken", icon: "pin").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.level(.confirm, small: true))
+        Button { dismissedNear.insert(p.id) } label: { Text("Später").frame(maxWidth: .infinity) }
+            .buttonStyle(.level(.quiet, small: true))
     }
 
     // MARK: Hundefreunde
@@ -490,35 +669,43 @@ struct GassiScreen: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Hundefreunde").font(.display(20, weight: .semibold)).foregroundStyle(Palette.ink)
                 Spacer()
-                if let friendInvite {
-                    ShareLink(item: friendInvite, subject: Text("Werden unsere Hunde Freunde?"),
-                              message: Text("Mit diesem Link sehen sich unsere Hunde in ThisDog auf der Karte, solange wir Gassi gehen.")) {
-                        Label("Link teilen", icon: "teilen").font(.subheadline.weight(.semibold))
+                // Freundschaften schließen und beenden nur Besitzer:innen; Hundesitter:innen sehen die Freunde nur.
+                if !account.isOwner(of: store) {
+                    EmptyView()
+                } else if let friendInvite {
+                    // Mit persönlichem Bild (Hund und Name): Die Vorschau vom Server kennt den Hund nicht.
+                    Button {
+                        InviteShare.present(friendInvite, kind: .freund, name: store.profile.name, photo: store.avatarImage(Avatar.dog),
+                                            subject: String(localized: "Werden unsere Hunde Freunde?"),
+                                            message: String(localized: "Mit diesem Link sehen sich unsere Hunde in ThisDog auf der Karte, solange wir Gassi gehen."))
+                    } label: {
+                        Label("Link teilen", icon: "teilen")
                     }
+                    .buttonStyle(.textLink)
                 } else {
                     Button {
-                        guard signedIn else { account.presentsPack = true; return }
-                        invitingFriend = true
-                        Task {
-                            friendInvite = try? await friends.invite()
-                            invitingFriend = false
-                        }
+                        guard signedIn else { afterAccount = { inviteFriend() }; needsAccount = true; return }
+                        inviteFriend()
                     } label: {
-                        Label("Einladen", icon: "plus").font(.subheadline.weight(.semibold))
+                        Label("Einladen", icon: "plus")
                     }
+                    .buttonStyle(.textLink)
                     .disabled(invitingFriend)
                 }
             }
-            Button {
-                showsNearby = true
-            } label: {
-                Label("Hund in der Nähe", icon: "funk").frame(maxWidth: .infinity)
+            if account.isOwner(of: store) {
+                Button {
+                    showsNearby = true
+                } label: {
+                    Label("Hund in der Nähe", icon: "funk")
+                }
+                .buttonStyle(.secondary)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            if let m = friends.message { Text(m).font(.subheadline).foregroundStyle(Palette.kind(.health)) }
+            if let m = friends.message { Text(m).font(.subheadline).foregroundStyle(Palette.danger) }
             if friends.list.isEmpty {
-                Text("Befreundete Hunde seht ihr auf der Karte, solange ihr beide gerade Gassi geht. Geht einer in eurer Nähe los, sagt ThisDog Bescheid.")
+                Text(account.isOwner(of: store)
+                     ? String(localized: "Befreundete Hunde seht ihr auf der Karte, solange ihr beide gerade Gassi geht – erst ab etwa 200 m vom Startpunkt, damit niemand sieht, wo ihr wohnt. Geht einer in eurer Nähe los, sagt ThisDog Bescheid.")
+                     : String(localized: "Hundefreunde legen die Besitzer:innen an. Befreundete Hunde seht ihr dann auf der Karte, solange ihr beide Gassi geht."))
                     .font(.subheadline).foregroundStyle(Palette.ink2)
             }
             ForEach(friends.list) { f in
@@ -533,18 +720,26 @@ struct GassiScreen: View {
                         }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(f.name).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
-                        Text(friendLine(spot)).font(.subheadline).foregroundStyle(spot == nil ? Palette.ink3 : Palette.ink2)
+                        Text(friendLine(spot)).font(.subheadline).foregroundStyle(Palette.ink2)
                     }
                     Spacer()
                 }
                 .padding(.vertical, 6)
                 .contextMenu {
-                    Button("Freundschaft beenden", menuIcon: "person-minus", role: .destructive) {
-                        Task { await friends.remove(f) }
+                    if account.isOwner(of: store) {
+                        Button("Freundschaft beenden", menuIcon: "person-minus", role: .destructive) { endingFriend = f }
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
+        }
+    }
+
+    private func inviteFriend() {
+        invitingFriend = true
+        Task {
+            friendInvite = try? await account.friends.invite()
+            invitingFriend = false
         }
     }
 
@@ -560,26 +755,31 @@ struct GassiScreen: View {
             if let url = URL(string: "findmy://items") { UIApplication.shared.open(url) }
         } label: {
             Label("\(store.profile.name.isEmpty ? "Hund" : store.profile.name) in „Wo ist?“ suchen", icon: "orten")
-                .font(.subheadline.weight(.semibold))
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(Palette.accent)
+        .buttonStyle(.level(.secondary))
+    }
+
+    /// Zahlen nebeneinander; bei den größten Schriften untereinander, sonst würden sie zu „38:…“.
+    private var numbersLayout: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
     }
 
     private func placeRow(_ p: Place, here: CLLocationCoordinate2D) -> some View {
         let round = p.roundTrip(from: here)
-        return HStack(spacing: 12) {
-            LineIcon(p.isDogZone ? "hund" : "park", size: 20)
-                .foregroundStyle(Palette.accent)
-                .frame(width: 34, height: 34)
-                .background(Palette.soft, in: Circle())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(p.name).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                Text(placeLine(p, round: round))
-                    .font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+        let big = typeSize.isAccessibilitySize
+        return (big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))) {
+            if !big {
+                LineIcon(p.isDogZone ? "hund" : "park", size: 20)
+                    .foregroundStyle(Palette.accent)
+                    .frame(width: 34, height: 34)
+                    .background(Palette.soft, in: Circle())
             }
-            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.name).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(big ? nil : 2)
+                Text(placeLine(p, round: round))
+                    .font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(big ? nil : 2)
+            }
+            if !big { Spacer(minLength: 8) }
             Text(WalkText.distance(Track.distance(here, p.coordinate)))
                 .font(.display(17, weight: .semibold, relativeTo: .body)).foregroundStyle(Palette.ink)
         }
@@ -615,13 +815,11 @@ struct GassiScreen: View {
                 .background(.regularMaterial, in: Capsule())
         } else {
             Button {
-                recorder.start()
+                if recorder.isDenied { asksLocation = true } else { recorder.start() }
             } label: {
-                Text("Runde starten").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                Text("Runde starten")
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.accent)
             .sensoryFeedback(.start, trigger: recorder.phase == .recording)
         }
     }
@@ -652,27 +850,23 @@ struct GassiScreen: View {
             Button {
                 recorder.phase == .paused ? recorder.resume() : recorder.pause()
             } label: {
-                Text(recorder.phase == .paused ? String(localized: "Weiter") : String(localized: "Pause")).font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                Text(recorder.phase == .paused ? String(localized: "Weiter") : String(localized: "Pause"))
             }
-            .buttonStyle(.bordered)
-            .tint(Palette.ink)
+            .buttonStyle(.secondary)
             Button {
                 // Abschließen heißt Behalten: Wer die Runde nicht will, bricht sie ab.
                 if let walk = recorder.finish() {
-                    store.save(walk)
+                    // Bei jedem Hund, der mitkam, dieselbe Runde; „Wer war dabei?“ lässt es danach noch ändern.
+                    let along = dogs.hasSeveral ? AlongPicker.chosen(dogs, saved: alongSaved) : [store]
+                    for s in along { s.save(walk) }
                     finished = walk
                     detent = .middle
                 }
             } label: {
-                // Die Schrift ausdrücklich in Papierfarbe: Sonst färbt der Akzent sie ein, und im Dunkeln
-                // stünde Orange auf fast weißem Grund.
-                Text("Abschließen").font(.headline).foregroundStyle(Palette.paper).frame(maxWidth: .infinity, minHeight: 34)
+                Text("Abschließen")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Palette.ink)
+            .buttonStyle(.confirm)
         }
-        .controlSize(.large)
-        .buttonBorderShape(.capsule)
         .sensoryFeedback(.selection, trigger: recorder.phase)
         .confirmationDialog("Runde abbrechen?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
             Button("Runde verwerfen", role: .destructive) { recorder.discard() }
@@ -743,5 +937,78 @@ enum GassiReiter: String, CaseIterable, Identifiable {
         case .freunde: String(localized: "Freunde")
         case .revier: String(localized: "Revier")
         }
+    }
+}
+
+/// Ohne Konto: kurz sagen, was passiert, statt kommentarlos den Rudel-Bildschirm zu öffnen. ThisDog legt dafür ein
+/// Konto ohne E-Mail an (wie beim Einladen) und macht dann weiter, wo man war.
+struct AccountNeeded: ViewModifier {
+    @Environment(Account.self) private var account
+    @Binding var isPresented: Bool
+    let then: () -> Void
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(String(localized: "Dafür braucht ThisDog ein Konto"), isPresented: $isPresented) {
+                Button(String(localized: "Weiter")) {
+                    Task {
+                        do { try await account.ensureAccount(); then() } catch { failed = true }
+                    }
+                }
+                Button(String(localized: "Abbrechen"), role: .cancel) {}
+            } message: {
+                Text("ThisDog legt dafür ein Konto ohne E-Mail an. Es dauert nur einen Moment, eine Adresse kannst du später hinzufügen.")
+            }
+            .alert(String(localized: "Das hat nicht geklappt"), isPresented: $failed) {
+                Button(String(localized: "OK"), role: .cancel) {}
+            } message: {
+                Text("Prüf die Verbindung und versuch es noch einmal.")
+            }
+    }
+}
+
+extension View {
+    func accountNeeded(_ isPresented: Binding<Bool>, then: @escaping () -> Void) -> some View {
+        modifier(AccountNeeded(isPresented: isPresented, then: then))
+    }
+}
+
+/// Der Standort ist abgelehnt: sagen, was das heißt, und den Weg in die Einstellungen zeigen.
+struct LocationOffNote: View {
+    var text = String(localized: "Standort ist aus. Erlaube ihn in den Einstellungen, dann siehst du Ziele in der Nähe.")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text).font(.subheadline).foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(String(localized: "Einstellungen öffnen")) { AppSettings.open() }
+                .buttonStyle(.textLink)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Runde ohne Standort: Was passiert, wenn man trotzdem startet (nur die Zeit zählt).
+struct LocationStartGate: ViewModifier {
+    @Environment(WalkRecorder.self) private var recorder
+    @Binding var isPresented: Bool
+    let start: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(String(localized: "Standort ist aus"), isPresented: $isPresented, titleVisibility: .visible) {
+            Button(String(localized: "Einstellungen öffnen")) { AppSettings.open() }
+            Button(String(localized: "Nur die Zeit aufzeichnen")) { start() }
+            Button(String(localized: "Abbrechen"), role: .cancel) {}
+        } message: {
+            Text("Ohne Standort zählt nur die Zeit – keine Strecke, keine Karte, keine Orte in der Nähe.")
+        }
+    }
+}
+
+extension View {
+    /// Vor „Runde starten“: Ist der Standort abgelehnt, erst fragen (`recorder.isDenied`).
+    func locationStartGate(_ isPresented: Binding<Bool>, start: @escaping () -> Void) -> some View {
+        modifier(LocationStartGate(isPresented: isPresented, start: start))
     }
 }

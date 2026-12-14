@@ -411,11 +411,9 @@ private struct StartView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Button { model.start() } label: {
-                            Text("Runde starten").font(.system(.headline, design: .rounded)).frame(maxWidth: .infinity, minHeight: 44)
+                            Text("Runde starten")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .foregroundStyle(.black)
+                        .buttonStyle(WatchButtonStyle(level: .accent))
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -622,7 +620,7 @@ private struct DuesView: View {
                 Text(Self.when(due)).font(.caption2).foregroundStyle(due.due < Calendar.current.startOfDay(for: Date()) ? .red : .secondary)
                 if due.doneable {
                     Button("Erledigt") { model.markDone(due.id) }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).foregroundStyle(.black)
+                        .buttonStyle(WatchButtonStyle(level: .confirm))
                 }
             }
         }
@@ -632,6 +630,7 @@ private struct DuesView: View {
     static func when(_ due: WatchLink.Digest.Due) -> String {
         let cal = Calendar.current
         let n = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: due.due)).day ?? 0
+        if n == -1 { return String(localized: "\(due.kind), seit gestern fällig") }
         if n < 0 { return String(localized: "\(due.kind), seit \(-n) Tagen fällig") }
         if n == 0 { return String(localized: "\(due.kind), heute fällig") }
         return n == 1 ? String(localized: "\(due.kind), in 1 Tag fällig") : String(localized: "\(due.kind), in \(n) Tagen fällig")
@@ -654,7 +653,8 @@ private struct RunningView: View {
                         // Klein und mit Rückfrage, auf Höhe von „Unterwegs“: Abbrechen ist die Ausnahme.
                         Button("Abbrechen") { confirmsDiscard = true }
                             .buttonStyle(.plain)
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .font(.footnote.weight(.semibold)).foregroundStyle(WatchButtonStyle.ink2)
+                            .padding(.vertical, 6).contentShape(Rectangle())
                     }
                     Text(WalkText.clock(model.shownSeconds(at: ctx.date)))
                         .font(.system(size: 46, weight: .bold, design: .rounded)).monospacedDigit()
@@ -675,17 +675,14 @@ private struct RunningView: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Button { model.togglePause() } label: {
-                    Text(model.shownPhase == .paused ? String(localized: "Weiter") : String(localized: "Pause")).font(.system(.body, design: .rounded, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+                    Text(model.shownPhase == .paused ? String(localized: "Weiter") : String(localized: "Pause"))
                 }
-                .buttonBorderShape(.capsule)
+                .buttonStyle(WatchButtonStyle(level: .secondary, small: true))
                 // Abschließen heißt Speichern – ohne Rückfrage.
                 Button { model.end() } label: {
-                    Text("Abschließen").font(.system(.body, design: .rounded, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 40)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Text("Abschließen")
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .foregroundStyle(.black)
+                .buttonStyle(WatchButtonStyle(level: .confirm, small: true))
             }
         }
         .confirmationDialog("Runde abbrechen?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
@@ -713,11 +710,39 @@ private struct FinishedView: View {
             Text(WalkText.duration(walk.seconds)).font(.system(.headline, design: .rounded)).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button { model.closeFinished() } label: {
-                Text("Fertig").font(.system(.body, design: .rounded, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+                Text("Fertig")
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .foregroundStyle(.black)
+            .buttonStyle(WatchButtonStyle(level: .confirm, small: true))
         }
+    }
+}
+
+/// Das Button-Konzept der App auf der Watch (immer dunkler Grund): Akzent (Neues beginnen) Mandarine mit dunkler
+/// Schrift, Bestätigen hell mit dunkler Schrift, Zweitrangig dunkles Mandarine mit Mandarine-Schrift – alle ≥ 4,5:1.
+struct WatchButtonStyle: ButtonStyle {
+    enum Level { case accent, confirm, secondary }
+    let level: Level
+    var small = false
+    @Environment(\.isEnabled) private var enabled
+
+    static let ink = Color(red: 0x16 / 255, green: 0x14 / 255, blue: 0x1A / 255)
+    static let ink2 = Color(red: 0xB3 / 255, green: 0xAC / 255, blue: 0xBF / 255)
+    private static let light = Color(red: 0xF1 / 255, green: 0xEE / 255, blue: 0xF4 / 255)
+    private static let soft = Color(red: 0x3A / 255, green: 0x25 / 255, blue: 0x19 / 255)
+
+    func makeBody(configuration: Configuration) -> some View {
+        let (fill, text): (Color, Color) = switch level {
+        case .accent: (Mandarine.color, Self.ink)
+        case .confirm: (Self.light, Self.ink)
+        case .secondary: (Self.soft, Mandarine.color)
+        }
+        configuration.label
+            .font(.system(small ? .body : .headline, design: .rounded, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(text)
+            .frame(maxWidth: .infinity, minHeight: small ? 40 : 44)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
     }
 }

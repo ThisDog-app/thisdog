@@ -39,6 +39,8 @@ object WalkRecorder {
     /** Je vollem Kilometer die gelaufene Zeit bis dorthin. */
     val splits = mutableStateListOf<Double>()
     var startedAt by mutableStateOf<Long?>(null); private set
+    /** Pipi, Kot, Erbrochen, Durchfall unterwegs – mit Zeit und Ort. */
+    val marks = mutableStateListOf<app.thisdog.model.WalkMark>()
 
     private var banked = 0.0
     private var runningSince: Long? = null
@@ -51,7 +53,7 @@ object WalkRecorder {
     const val MIN_STEP = 2.0
 
     /** Jeder glaubwürdige Punkt der laufenden Runde (für die Hundefreunde). */
-    var onPoint: ((LatLng, Long) -> Unit)? = null
+    var onPoint: ((LatLng, Long, LatLng?) -> Unit)? = null
     var onEnd: (() -> Unit)? = null
 
     fun init(context: Context) {
@@ -88,8 +90,16 @@ object WalkRecorder {
         }
     }
 
+    /** Eine Markierung an der laufenden Runde: jetzt, hier (wenn der Ort bekannt ist). */
+    fun mark(kind: String) {
+        if (phase == Phase.IDLE) return
+        val at = here
+        marks.add(app.thisdog.model.WalkMark(System.currentTimeMillis().toDouble(), kind, at?.lat, at?.lng))
+        persist()
+    }
+
     fun start(context: Context) {
-        coordinates.clear(); splits.clear()
+        coordinates.clear(); splits.clear(); marks.clear()
         meters = 0.0; banked = 0.0; last = null
         startedAt = System.currentTimeMillis(); runningSince = startedAt
         phase = Phase.RECORDING
@@ -119,7 +129,8 @@ object WalkRecorder {
         val total = seconds()
         val started = startedAt
         val walk = if (started != null && (meters >= 20 || total >= 60))
-            Walk(Walk.newID(), started.toDouble(), System.currentTimeMillis().toDouble(), total, meters, Polyline.encode(Track.simplify(coordinates.toList())))
+            Walk(Walk.newID(), started.toDouble(), System.currentTimeMillis().toDouble(), total, meters, Polyline.encode(Track.simplify(coordinates.toList())),
+                marks = marks.toList())
         else null
         WalkService.stop(context)
         reset()
@@ -131,7 +142,7 @@ object WalkRecorder {
     private fun reset() {
         if (phase != Phase.IDLE) onEnd?.invoke()
         phase = Phase.IDLE
-        coordinates.clear(); splits.clear()
+        coordinates.clear(); splits.clear(); marks.clear()
         meters = 0.0; banked = 0.0; runningSince = null; startedAt = null; last = null
         file?.delete()
     }
@@ -151,7 +162,7 @@ object WalkRecorder {
         last = loc
         val point = LatLng(loc.latitude, loc.longitude)
         coordinates.add(point)
-        startedAt?.let { onPoint?.invoke(point, it) }
+        startedAt?.let { onPoint?.invoke(point, it, coordinates.firstOrNull()) }
         if (coordinates.size % 3 == 0) persist()
         return true
     }
@@ -160,11 +171,12 @@ object WalkRecorder {
 
     @Serializable
     private data class Saved(val phase: Phase, val lat: List<Double>, val lon: List<Double>, val meters: Double, val banked: Double,
-                             val runningSince: Long? = null, val startedAt: Long? = null, val splits: List<Double>)
+                             val runningSince: Long? = null, val startedAt: Long? = null, val splits: List<Double>,
+                             val marks: List<app.thisdog.model.WalkMark> = emptyList())
 
     private fun persist() {
         val f = file ?: return
-        val s = Saved(phase, coordinates.map { it.lat }, coordinates.map { it.lng }, meters, banked, runningSince, startedAt, splits.toList())
+        val s = Saved(phase, coordinates.map { it.lat }, coordinates.map { it.lng }, meters, banked, runningSince, startedAt, splits.toList(), marks.toList())
         runCatching { File(f.path + ".neu").apply { writeText(Json.encodeToString(Saved.serializer(), s)) }.renameTo(f) }
     }
 
@@ -175,5 +187,6 @@ object WalkRecorder {
         coordinates.addAll(s.lat.zip(s.lon) { a, b -> LatLng(a, b) })
         meters = s.meters; banked = s.banked; runningSince = s.runningSince; startedAt = s.startedAt
         splits.addAll(s.splits)
+        marks.addAll(s.marks)
     }
 }

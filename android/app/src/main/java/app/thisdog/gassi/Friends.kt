@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.thisdog.crypto.InviteSecret
 import app.thisdog.crypto.Sealing
 import app.thisdog.data.Account
 import app.thisdog.data.Api
@@ -84,26 +85,42 @@ class Friends(private val account: Account, private val scope: CoroutineScope, p
     }
 
     @Serializable private data class PackBody(val pack: Int)
+    @Serializable private data class InviteBody(val pack: Int, val lookup: String, val sealedKey: String)
     @Serializable private data class InviteAnswer(val url: String, val invite: String)
 
-    /** Ein Link zum Teilen: thisdog.app/freund/<Geheimnis>#k=<Schlüssel der Freundschaft>. */
+    /**
+     * Ein kurzer Link zum Teilen: thisdog.app/freund/#<G>. Der Schlüssel der Freundschaft liegt beim Server, eingehüllt
+     * mit einem Schlüssel aus G (InviteSecret) – G steht nur hinter dem „#“, der Server kann ihn also nicht öffnen.
+     */
     suspend fun invite(): String {
         val me = me ?: throw Api.Failure.NotSignedIn
-        val a = json.decodeFromJsonElement(InviteAnswer.serializer(), api.post("friends.php", mapOf("action" to "invite"), PackBody(me), PackBody.serializer()))
+        val secret = InviteSecret.new()
         val key = Sealing.newKey()
+        val body = InviteBody(me, InviteSecret.lookup(secret), InviteSecret.seal(key, secret, InviteSecret.Kind.FRIEND))
+        val a = json.decodeFromJsonElement(InviteAnswer.serializer(), api.post("friends.php", mapOf("action" to "invite"), body, InviteBody.serializer()))
         store.upsert(Kinds.friendKey, FriendKey(a.invite, Sealing.encodeKey(key)))
         account.sync()
-        return a.url + "#k=" + Sealing.encodeKey(key)
+        return a.url + "#" + secret
     }
 
     @Serializable private data class AcceptBody(val pack: Int, val invite: String)
-    @Serializable private data class AcceptAnswer(val friend: Int, val invite: String)
+    /** `sealedKey`: beim kurzen Link der eingehüllte Schlüssel der Freundschaft, beim alten null. */
+    @Serializable private data class AcceptAnswer(val friend: Int, val invite: String, val sealedKey: String? = null)
 
-    suspend fun accept(secret: String, key: ByteArray) {
+    /** Alter Link: thisdog.app/freund/<Geheimnis>#k=<Schlüssel>. */
+    suspend fun accept(secret: String, key: ByteArray) = accept(secret) { key }
+
+    /** Kurzer Link: Der Server kennt nur die Kennung aus G und schickt den Schlüssel eingehüllt zurück. */
+    suspend fun acceptShort(secret: String) =
+        accept(InviteSecret.lookup(secret)) { a -> a.sealedKey?.let { InviteSecret.open(it, secret, InviteSecret.Kind.FRIEND) } }
+
+    private suspend fun accept(invite: String, keyOf: (AcceptAnswer) -> ByteArray?) {
         val me = me
         if (!account.signedIn || me == null) { message = L.t("Melde dich im Rudel an, dann öffne den Link noch einmal."); return }
         try {
-            val a = json.decodeFromJsonElement(AcceptAnswer.serializer(), api.post("friends.php", mapOf("action" to "accept"), AcceptBody(me, secret), AcceptBody.serializer()))
+            val a = json.decodeFromJsonElement(AcceptAnswer.serializer(), api.post("friends.php", mapOf("action" to "accept"), AcceptBody(me, invite), AcceptBody.serializer()))
+            // Ohne Schlüssel wäre die Freundschaft leer (nichts ließe sich lesen) – lieber gleich sagen.
+            val key = keyOf(a) ?: run { message = L.t("Dieser Link ist unvollständig. Bitte um einen neuen."); return }
             store.upsert(Kinds.friendKey, FriendKey(a.invite, Sealing.encodeKey(key)))
             account.sync()
             notes.put(cardStampKey, null)
@@ -155,10 +172,15 @@ class Friends(private val account: Account, private val scope: CoroutineScope, p
 
     @Serializable private data class PositionBody(val pack: Int, val started: Long, val blobs: List<Blob>)
 
-    /** Ein Punkt der eigenen Runde – höchstens alle 20 Sekunden an die Freunde. */
-    fun walked(here: LatLng, startedAtMillis: Long) {
+    /**
+     * Ein Punkt der eigenen Runde – höchstens alle 20 Sekunden an die Freunde. Rund um den Startpunkt (meist die
+     * Haustür) geht nichts hinaus: erst ab [PRIVATE_RADIUS_M] Luftlinie, und auf dem Rückweg verschwindet die Position
+     * vom Server, sobald man wieder näher als das am Start ist.
+     */
+    fun walked(here: LatLng, startedAtMillis: Long, start: LatLng?) {
         val me = me ?: return
         if (!account.signedIn || list.isEmpty()) return
+        if (!mayShare(here, start)) { if (walkStarted != null) walkEnded(); return }
         val now = System.currentTimeMillis()
         if (now - lastSent < INTERVAL_MS) return
         lastSent = now
@@ -233,5 +255,11 @@ class Friends(private val account: Account, private val scope: CoroutineScope, p
     companion object {
         /** So oft geht unterwegs ein neuer Punkt an die Freunde, und so oft schaut Gassi, wer unterwegs ist. */
         const val INTERVAL_MS = 20_000L
+        /** Um den Startpunkt einer Runde (Luftlinie in Metern) geht keine Position an Freunde. */
+        const val PRIVATE_RADIUS_M = 200.0
+
+        /** Darf dieser Punkt an Freunde? Ohne bekannten Start: nein. */
+        fun mayShare(here: LatLng, start: LatLng?): Boolean =
+            start != null && app.thisdog.model.Track.distance(here, start) >= PRIVATE_RADIUS_M
     }
 }

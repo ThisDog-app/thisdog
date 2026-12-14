@@ -135,43 +135,21 @@ struct Revier {
         if let top, top.visits >= 10 {
             earned.append(Badge(id: "stammgast", symbol: "abzeichen", title: String(localized: "Stammgast"), detail: top.name))
         } else if let top {
-            next = Badge(id: "stammgast", symbol: "abzeichen", title: String(localized: "Stammgast"), detail: String(localized: "noch \(10 - top.visits) Besuche in \(top.name)"))
+            next = Badge(id: "stammgast", symbol: "abzeichen", title: String(localized: "Stammgast"), detail: 10 - top.visits == 1 ? String(localized: "noch 1 Besuch in \(top.name)") : String(localized: "noch \(10 - top.visits) Besuche in \(top.name)"))
         }
         if spots.count >= 5 {
             earned.append(Badge(id: "entdecken", symbol: "karte", title: String(localized: "Auf Entdeckungstour"), detail: String(localized: "\(spots.count) verschiedene Orte")))
         } else if next == nil, !spots.isEmpty {
-            next = Badge(id: "entdecken", symbol: "karte", title: String(localized: "Auf Entdeckungstour"), detail: String(localized: "noch \(5 - spots.count) neue Orte"))
-        }
-        let sundays = Self.sundayStreak(all, now: now, calendar: calendar)
-        if sundays >= 4 {
-            earned.append(Badge(id: "sonntag", symbol: "sonne", title: String(localized: "Sonntagsrunde"), detail: String(localized: "\(sundays) Sonntage in Folge")))
+            next = Badge(id: "entdecken", symbol: "karte", title: String(localized: "Auf Entdeckungstour"), detail: 5 - spots.count == 1 ? String(localized: "noch 1 neuer Ort") : String(localized: "noch \(5 - spots.count) neue Orte"))
         }
         badges = earned
         self.next = next
-    }
-
-    /// Wie viele Sonntage in Folge (bis zum letzten Sonntag) es mindestens einen Check-in gab.
-    static func sundayStreak(_ all: [CheckIn], now: Date, calendar: Calendar) -> Int {
-        let sundays = Set(all.compactMap { c -> Date? in
-            calendar.component(.weekday, from: c.date) == 1 ? calendar.startOfDay(for: c.date) : nil
-        })
-        guard var day = calendar.nextDate(after: now, matching: DateComponents(weekday: 1), matchingPolicy: .nextTime, direction: .backward)
-            .map({ calendar.startOfDay(for: $0) }) else { return 0 }
-        if calendar.component(.weekday, from: now) == 1 { day = calendar.startOfDay(for: now) }
-        // Ist heute Sonntag und noch nicht eingecheckt, zählt die Serie bis letzte Woche.
-        if !sundays.contains(day) { day = calendar.date(byAdding: .day, value: -7, to: day)! }
-        var n = 0
-        while sundays.contains(day) {
-            n += 1
-            day = calendar.date(byAdding: .day, value: -7, to: day)!
-        }
-        return n
     }
 }
 
 #if DEBUG
 extension DogStore {
-    /// Für Bildschirmfotos (`-revier`): Check-ins an Wiener Orten der letzten Wochen, mit vier Sonntagen in Folge.
+    /// Für Bildschirmfotos (`-revier`): Check-ins an Wiener Orten der letzten Wochen.
     func seedCheckIns(now: Date = Date()) {
         guard checkIns.isEmpty else { return }
         let cal = Calendar.gregorianLocal

@@ -38,6 +38,12 @@ function invite_id(string $secret): string
 
 function friend_pair(int $x, int $y): array { return $x < $y ? [$x, $y] : [$y, $x]; }
 
+/** Unter diesem Schlüssel steht eine Einladung in der Datenbank – das Geheimnis selbst nur im Link (SRV-33). */
+function friend_secret_key(string $secret): string
+{
+	return secret_hash('freund:' . $secret);
+}
+
 /** [Rudel des Freundes => Kennung der Einladung] */
 function friend_map(PDO $pdo, int $packId): array
 {
@@ -48,32 +54,39 @@ function friend_map(PDO $pdo, int $packId): array
 	return $out;
 }
 
-function create_friend_invite(PDO $pdo, int $packId, int $accountId): array
+/** `$short`: kurzer Link (Kennung und verschlüsselter Schlüssel vom Gerät, siehe short_invite in lib-pack.php). */
+function create_friend_invite(PDO $pdo, int $packId, int $accountId, ?array $short = null): array
 {
-	$secret = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+	$secret = $short[0] ?? rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
 	$now = time();
 	$exp = $now + FRIEND_INVITE_DAYS * 86400;
-	$pdo->prepare('INSERT INTO friend_invites (secret, pack_id, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
-		->execute([$secret, $packId, $accountId, $now, $exp]);
-	return ['url' => friend_url($secret), 'expiresAt' => $exp, 'invite' => invite_id($secret)];
+	$pdo->prepare('INSERT INTO friend_invites (secret, pack_id, created_by, created_at, expires_at, sealed_key) VALUES (?, ?, ?, ?, ?, ?)')
+		->execute([friend_secret_key($secret), $packId, $accountId, $now, $exp, $short[1] ?? null]);
+	$url = $short === null ? friend_url($secret) : rtrim((string) cfg('APP_URL', 'https://thisdog.app'), '/') . '/freund/';
+	return ['url' => $url, 'expiresAt' => $exp, 'invite' => invite_id($secret)];
 }
 
 /** Fehler als Code: invite_unknown, invite_used, invite_expired, own_pack. */
 function accept_friend_invite(PDO $pdo, int $packId, string $secret): array
 {
+	$key = friend_secret_key($secret);
 	$s = $pdo->prepare('SELECT * FROM friend_invites WHERE secret = ?');
-	$s->execute([$secret]);
+	$s->execute([$key]);
 	$inv = $s->fetch();
 	if ($inv === false) return ['error' => 'invite_unknown'];
 	if ($inv['used_at'] !== null) return ['error' => 'invite_used'];
 	if ((int) $inv['expires_at'] < time()) return ['error' => 'invite_expired'];
 	$other = (int) $inv['pack_id'];
 	if ($other === $packId) return ['error' => 'own_pack'];
+	// Erst die Einladung verbrauchen, bedingt – zwei gleichzeitige Annahmen derselben einmaligen Einladung gewinnen
+	// sonst beide (SRV-22).
+	$use = $pdo->prepare('UPDATE friend_invites SET used_at = ? WHERE secret = ? AND used_at IS NULL');
+	$use->execute([time(), $key]);
+	if ($use->rowCount() !== 1) return ['error' => 'invite_used'];
 	[$a, $b] = friend_pair($packId, $other);
 	$id = invite_id($secret);
 	$pdo->prepare('INSERT OR REPLACE INTO friendships (pack_a, pack_b, invite, created_at) VALUES (?, ?, ?, ?)')->execute([$a, $b, $id, time()]);
-	$pdo->prepare('UPDATE friend_invites SET used_at = ? WHERE secret = ?')->execute([time(), $secret]);
-	return ['friend' => $other, 'invite' => $id];
+	return ['friend' => $other, 'invite' => $id, 'sealedKey' => $inv['sealed_key']];
 }
 
 function remove_friend(PDO $pdo, int $packId, int $other): void
@@ -107,8 +120,9 @@ function store_blobs(PDO $pdo, int $packId, string $kind, array $blobs, ?int $st
 	SQL);
 	$stored = [];
 	foreach ($blobs as $b) {
+		if (!is_array($b) || !is_string($b['blob'] ?? null)) continue;
 		$to = (int) ($b['friend'] ?? 0);
-		$blob = (string) ($b['blob'] ?? '');
+		$blob = $b['blob'];
 		if (!isset($friends[$to]) || $blob === '' || strlen($blob) > FRIEND_BLOB_MAX || !preg_match('/^[A-Za-z0-9+\/]+={0,2}$/', $blob)) continue;
 		$write->execute([$packId, $to, $kind, $blob, $startedAt, time()]);
 		$stored[$to] = $blob;
@@ -127,8 +141,11 @@ function post_positions(PDO $pdo, int $packId, array $blobs, int $startedAt): vo
 		$once = $pdo->prepare('INSERT OR IGNORE INTO nearby_notices (from_pack, to_pack, started_at) VALUES (?, ?, ?)');
 		$once->execute([$packId, $friend, $startedAt]);
 		if ($once->rowCount() === 0 || !push_configured()) continue;
-		$devices = $pdo->prepare('SELECT d.token, d.environment FROM push_devices d JOIN pack_members m ON m.account_id = d.account_id WHERE m.pack_id = ?');
-		$devices->execute([$friend]);
+		// Nur Mitglieder innerhalb ihres Zeitraums (SRV-09), nur Geräte für Mitteilungen (nicht Live-Aktivitäten).
+		$ids = active_member_ids($pdo, $friend);
+		if (!$ids) continue;
+		$devices = $pdo->prepare("SELECT token, environment FROM push_devices WHERE platform = 'apns' AND account_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ')');
+		$devices->execute($ids);
 		foreach ($devices->fetchAll() as $d) {
 			apns_send((string) $d['token'], (string) $d['environment'],
 				['aps' => ['content-available' => 1], 'friend' => $packId, 'e' => $blob, 'started' => $startedAt], true);

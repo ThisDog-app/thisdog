@@ -17,7 +17,7 @@ struct Place: Decodable, Identifiable, Hashable, Sendable {
     var votes: [String: [Int]] = [:]
     var voters = 0
     var sizes = [0, 0, 0]
-    /// Von einem Nutzer eingetragen.
+    /// Von Nutzer:innen eingetragen.
     var byUser = false
     /// Freigegebene Fotos (Kennung beim Server) und wann ThisDog den Ort vor Ort geprüft hat (Sekunden seit 1970).
     var photos: [Photo] = []

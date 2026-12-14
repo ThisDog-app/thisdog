@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Anfragen an den Support: aus der App und von thisdog.app/support.
  *
- * Antworten geht per E-Mail – die Benachrichtigung hat die Adresse des Absenders als Antwortadresse, und hier
+ * Antworten geht per E-Mail – die Benachrichtigung hat die Adresse der anfragenden Person als Antwortadresse, und hier
  * führt jede Anfrage dorthin. Die Seite hält nur Status und eine Notiz fest.
  */
 
@@ -38,6 +38,8 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
+// Tiefenverteidigung gegen eingeschleustes Skript: nur Eigenes, keine fremden Rahmen, Formulare nur hierher (SRV-31).
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 
 $filter = in_array($_GET['status'] ?? '', ['neu', 'in_arbeit', 'erledigt', 'alle'], true) ? $_GET['status'] : 'offen';
 $where = match ($filter) { 'offen' => "status != 'erledigt'", 'alle' => '1', default => 'status = ' . $pdo->quote($filter) };
@@ -74,7 +76,7 @@ $h = fn($t) => htmlspecialchars((string) $t);
 	.zeile { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 	select, textarea { font: inherit; font-size: 14px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
 	textarea { width: 100%; min-height: 44px; margin-top: 8px; }
-	a.antwort { background: var(--accent); color: #fff; padding: 6px 14px; border-radius: 99px; text-decoration: none; font-weight: 600; font-size: 14px; }
+	a.antwort { background: var(--accent); color: var(--ink); padding: 6px 14px; border-radius: 99px; text-decoration: none; font-weight: 600; font-size: 14px; }
 	.leer { color: var(--ink-3); }
 </style>
 </head>

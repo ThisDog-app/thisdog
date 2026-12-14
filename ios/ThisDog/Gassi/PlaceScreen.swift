@@ -69,6 +69,10 @@ struct PlaceScreen: View {
     @State private var mine: PlaceService.Summary.Mine?
     @State private var reporting = false
     @State private var reported = false
+    /// Melden ging nicht durch (offline): sagen, statt „Danke“ zu zeigen.
+    @State private var reportFailed = false
+    @State private var needsAccount = false
+    @State private var afterAccount: (() -> Void)?
     @State private var scout = false
     @State private var checking = false
     @State private var pickingCamera = false
@@ -99,22 +103,23 @@ struct PlaceScreen: View {
                 // Noch nicht da: zu Fuß hinführen lassen (Apple Karten).
                 if !canCheckIn, recentCheckIn == nil {
                     Button(action: guide) {
-                        Label("Hinführen", icon: "kompass").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                        Label("Hinführen", icon: "kompass")
                     }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(Palette.ink)
+                    .buttonStyle(.secondary)
                     .padding(.top, hasActions ? 10 : 16)
                 }
                 if scout, place.serverID != nil {
                     Button { checking = true } label: {
-                        Label("Vor Ort prüfen", icon: "pruefung").font(.subheadline.weight(.semibold))
+                        Label("Vor Ort prüfen", icon: "pruefung")
                     }
-                    .padding(.top, 10)
+                    .buttonStyle(.textLink)
+                    .padding(.top, 6)
                 }
                 visitsCard
 
                 if place.hasNoDogsArea {
                     Label("In Teilen des Parks gilt Hundeverbot (laut Stadt Wien).", icon: "warnung")
-                        .font(.subheadline).foregroundStyle(Palette.kind(.health))
+                        .font(.subheadline).foregroundStyle(Palette.danger)
                         .padding(.top, 14)
                 }
 
@@ -130,9 +135,18 @@ struct PlaceScreen: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(place.sourceNote)
                     if place.serverID != nil {
-                        Button(reported ? String(localized: "Danke, wir sehen es uns an.") : String(localized: "Stimmt etwas nicht?")) { reporting = true }
-                            .disabled(reported || !signedIn)
-                            .foregroundStyle(reported ? Palette.ink3 : Palette.accent)
+                        if reported {
+                            Text("Danke, wir sehen es uns an.").foregroundStyle(Palette.ink2)
+                        } else {
+                            Button(String(localized: "Stimmt etwas nicht?")) {
+                                guard signedIn else { afterAccount = { reporting = true }; needsAccount = true; return }
+                                reporting = true
+                            }
+                            .buttonStyle(.textLink(.footnote.weight(.semibold)))
+                        }
+                        if reportFailed {
+                            Text("Nicht gemeldet. Prüf die Verbindung und versuch es noch einmal.").foregroundStyle(Palette.danger)
+                        }
                     }
                 }
                 .font(.footnote).foregroundStyle(Palette.ink3)
@@ -152,9 +166,20 @@ struct PlaceScreen: View {
         .confirmationDialog("Was stimmt nicht?", isPresented: $reporting, titleVisibility: .visible) {
             ForEach([("gibt_es_nicht", String(localized: "Den Ort gibt es nicht")), ("falscher_ort", String(localized: "Er liegt woanders")),
                      ("hunde_verboten", String(localized: "Hunde sind hier verboten")), ("falscher_name", String(localized: "Der Name stimmt nicht")), ("anderes", String(localized: "Etwas anderes"))], id: \.0) { key, title in
-                Button(title) { Task { try? await PlaceService.report(place.serverID ?? "", reason: key); reported = true } }
+                Button(title) {
+                    Task {
+                        do {
+                            try await PlaceService.report(place.serverID ?? "", reason: key)
+                            reported = true
+                            reportFailed = false
+                        } catch {
+                            reportFailed = true
+                        }
+                    }
+                }
             }
         }
+        .accountNeeded($needsAccount) { afterAccount?(); afterAccount = nil }
         .task(id: place.serverID) { await refresh() }
         // Fürs Einchecken zählt, wo man jetzt ist – nicht, wo die App den Standort zuletzt kannte.
         // Während einer Runde auf dem iPhone kommt er ohnehin laufend.
@@ -241,7 +266,7 @@ struct PlaceScreen: View {
                 photoNote = nil
                 await refresh()
             } catch {
-                photoNote = String(localized: "Nicht hochgeladen. Prüfe die Verbindung und versuche es noch einmal.")
+                photoNote = String(localized: "Nicht hochgeladen. Prüf die Verbindung und versuch es noch einmal.")
             }
         }
     }
@@ -270,28 +295,25 @@ struct PlaceScreen: View {
             if let recent = recentCheckIn {
                 Label("Eingecheckt um \(recent.date.formatted(date: .omitted, time: .shortened))", icon: "haken")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
                     .background(Palette.soft, in: Capsule())
             } else if canCheckIn {
                 Button(action: checkIn) {
-                    Label("Einchecken", icon: "pin").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                    Label("Einchecken", icon: "pin")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.confirm)
                 .sensoryFeedback(.success, trigger: store.checkIns.count)
             }
             if place.enoughVotes, !hasRated {
                 Button {
-                    guard signedIn else { account.presentsPack = true; return }
+                    guard signedIn else { afterAccount = { rating = true }; needsAccount = true; return }
                     rating = true
                 } label: {
                     Label("Bewerten", icon: "schreiben")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                 }
-                .buttonStyle(canCheckIn || recentCheckIn != nil ? AnyPrimitiveButtonStyle(.bordered) : AnyPrimitiveButtonStyle(.borderedProminent))
+                .buttonStyle(canCheckIn || recentCheckIn != nil ? LevelButtonStyle(level: .secondary) : LevelButtonStyle(level: .confirm))
             }
         }
-        .controlSize(.large)
-        .buttonBorderShape(.capsule)
     }
 
     /// Wie oft der eigene Hund hier war, und welche Freunde gerade hier eingecheckt haben.
@@ -342,10 +364,10 @@ struct PlaceScreen: View {
             Spacer(minLength: 8)
             if parent == nil, let onClose {
                 Button(action: onClose) {
-                    LineIcon("kreuz", size: 19).frame(width: 34, height: 34)
-                        .background(Palette.surface, in: Circle())
+                    LineIcon("kreuz", size: 19)
                 }
-                .foregroundStyle(Palette.ink2)
+                .buttonStyle(.symbol)
+                .background(Palette.surface, in: Circle())
                 .accessibilityLabel("Schließen")
             }
         }
@@ -412,7 +434,7 @@ struct PlaceScreen: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Deine Bewertung").font(.display(19, weight: .semibold)).foregroundStyle(Palette.ink)
                 Spacer()
-                Button("Ändern") { rating = true }.font(.subheadline.weight(.semibold))
+                Button("Ändern") { rating = true }.buttonStyle(.textLink)
             }
             if !answered.isEmpty {
                 FlowLayout(spacing: 6) {
@@ -437,12 +459,12 @@ struct PlaceScreen: View {
             Text("Warst du schon mit deinem Hund hier? In einer halben Minute sagst du, ob man frei laufen kann und ob es Wasser und Schatten gibt. Alle, die mit Hund herkommen, sehen es dann.")
                 .font(.subheadline).foregroundStyle(Palette.ink2)
             Button {
-                guard signedIn else { account.presentsPack = true; return }
+                guard signedIn else { afterAccount = { rating = true }; needsAccount = true; return }
                 rating = true
             } label: {
-                Text("Ort bewerten").font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                Text("Ort bewerten")
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.top, 4)
+            .buttonStyle(.confirm).padding(.top, 4)
             Text(place.voters == 0 ? String(localized: "Noch niemand hat bewertet") : place.voters == 1 ? String(localized: "1 Mensch hat bisher bewertet") : String(localized: "\(place.voters) Menschen haben bisher bewertet"))
                 .font(.caption).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity)
         }
@@ -529,13 +551,6 @@ struct PlaceScreen: View {
     }
 }
 
-/// Damit zwei Button-Stile in einem Ausdruck stehen können.
-struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
 /// Bewerten: je Merkmal Ja, Nein oder Weiß nicht, dazu welche Hunde man dort meist trifft.
 struct RatePlaceSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -544,8 +559,14 @@ struct RatePlaceSheet: View {
 
     @State private var answers: [PlaceFeature: Int] = [:]   // 1 ja, 0 nein; fehlt = weiß nicht
     @State private var sizes = PlaceService.Sizes()
+    /// Was vom Server kam: Nur was davon abweicht, ginge beim Schließen verloren.
+    @State private var loadedAnswers: [PlaceFeature: Int] = [:]
+    @State private var loadedSizes = PlaceService.Sizes()
     @State private var saving = false
     @State private var failed = false
+    @State private var confirmsDiscard = false
+
+    private var hasChanges: Bool { answers != loadedAnswers || sizes != loadedSizes }
 
     var body: some View {
         NavigationStack {
@@ -570,36 +591,44 @@ struct RatePlaceSheet: View {
                     Toggle("Große", isOn: $sizes.large)
                 }
                 if failed {
-                    Section { Text("Nicht gesichert. Prüfe die Verbindung und versuche es noch einmal.").foregroundStyle(Palette.kind(.health)) }
+                    Section { Text("Nicht gesichert. Prüf die Verbindung und versuch es noch einmal.").foregroundStyle(Palette.danger) }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(place.name) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Sichern"), disabled: saving) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: saving) { Task { await save() } }
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, wording: .rating, save: { await save() }) { dismiss() }
         .task {
             guard let id = place.serverID, let s = try? await PlaceService.summary(id) else { return }
-            for (k, v) in s.mine.votes { if let f = PlaceFeature(rawValue: k) { answers[f] = v } }
-            if let mine = s.mine.sizes { sizes = mine }
+            // Schon etwas angetippt, während es lud? Dann bleibt das stehen.
+            let untouched = !hasChanges
+            var votes: [PlaceFeature: Int] = [:]
+            for (k, v) in s.mine.votes { if let f = PlaceFeature(rawValue: k) { votes[f] = v } }
+            loadedAnswers = votes
+            if let mine = s.mine.sizes { loadedSizes = mine }
+            if untouched { answers = loadedAnswers; sizes = loadedSizes }
         }
     }
 
-    private func save() {
-        guard let id = place.serverID else { dismiss(); return }
+    @discardableResult
+    private func save() async -> Bool {
+        guard let id = place.serverID else { dismiss(); return true }
+        guard !saving else { return false }
         saving = true; failed = false
+        defer { saving = false }
         let votes = Dictionary(uniqueKeysWithValues: PlaceFeature.all(for: place).map { ($0.rawValue, answers[$0]) })
-        Task {
-            do {
-                onSaved(try await PlaceService.vote(id, votes: votes, sizes: sizes))
-                dismiss()
-            } catch {
-                failed = true
-            }
-            saving = false
+        do {
+            onSaved(try await PlaceService.vote(id, votes: votes, sizes: sizes))
+            dismiss()
+            return true
+        } catch {
+            failed = true
+            return false
         }
     }
 }
@@ -617,6 +646,7 @@ struct AddPlaceSheet: View {
     @State private var features: Set<PlaceFeature> = []
     @State private var saving = false
     @State private var message: String?
+    @State private var confirmsDiscard = false
 
     init(start: CLLocationCoordinate2D, onAdded: @escaping (Place) -> Void) {
         self.start = start
@@ -664,7 +694,7 @@ struct AddPlaceSheet: View {
                             }
                         }
                     }
-                    if let message { Text(message).font(.subheadline).foregroundStyle(Palette.kind(.health)).padding(.top, 12) }
+                    if let message { Text(message).font(.subheadline).foregroundStyle(Palette.danger).padding(.top, 12) }
                     Text("Andere sehen den Ort sofort. Dein Name steht nicht dabei.")
                         .font(.footnote).foregroundStyle(Palette.ink3).padding(.top, 16)
                 }
@@ -672,12 +702,19 @@ struct AddPlaceSheet: View {
             }
             .background(Palette.paper)
             .glassBar(String(localized: "Ort eintragen")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Eintragen"), disabled: saving || name.trimmingCharacters(in: .whitespaces).isEmpty) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                BarTextItem(title: String(localized: "Eintragen"), disabled: !canSave) { Task { await save() } }
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, wording: .place, save: {
+            guard canSave else { return false }
+            return await save()
+        }) { dismiss() }
     }
+
+    private var hasChanges: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty || !features.isEmpty }
+    private var canSave: Bool { !saving && !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func pill(_ title: String, symbol: String? = nil, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -687,7 +724,7 @@ struct AddPlaceSheet: View {
             }
             .font(.subheadline.weight(on ? .semibold : .regular))
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .foregroundStyle(on ? Palette.accent : Palette.ink2)
+            .foregroundStyle(on ? Palette.accentText : Palette.ink2)
             .background(on ? Palette.soft : Palette.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(on ? .clear : Palette.line))
         }
@@ -695,21 +732,23 @@ struct AddPlaceSheet: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func save() {
+    /// `true`, wenn der Ort eingetragen ist; sonst steht der Grund im Blatt.
+    @discardableResult
+    private func save() async -> Bool {
         saving = true; message = nil
+        defer { saving = false }
         let votes = Dictionary(uniqueKeysWithValues: features.map { ($0.rawValue, 1) })
-        Task {
-            do {
-                onAdded(try await PlaceService.add(name: name.trimmingCharacters(in: .whitespaces), kind: kind, at: center, votes: votes))
-                dismiss()
-            } catch Api.Failure.server("rate_limited") {
-                message = String(localized: "Für heute hast du schon fünf Orte eingetragen. Morgen geht es weiter.")
-            } catch Api.Failure.notSignedIn {
-                message = String(localized: "Melde dich im Rudel an, dann kannst du Orte eintragen.")
-            } catch {
-                message = String(localized: "Nicht eingetragen. Prüfe die Verbindung und versuche es noch einmal.")
-            }
-            saving = false
+        do {
+            onAdded(try await PlaceService.add(name: name.trimmingCharacters(in: .whitespaces), kind: kind, at: center, votes: votes))
+            dismiss()
+            return true
+        } catch Api.Failure.server("rate_limited") {
+            message = String(localized: "Für heute hast du schon fünf Orte eingetragen. Morgen geht es weiter.")
+        } catch Api.Failure.notSignedIn {
+            message = String(localized: "Dafür braucht ThisDog ein Konto. Tipp auf „Ort fehlt? Eintragen“ und dann auf „Weiter“.")
+        } catch {
+            message = String(localized: "Nicht eingetragen. Prüf die Verbindung und versuch es noch einmal.")
         }
+        return false
     }
 }

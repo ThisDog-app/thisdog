@@ -20,6 +20,8 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: DENY');
+// Tiefenverteidigung gegen eingeschleustes Skript: nur Eigenes, keine fremden Rahmen, Formulare nur hierher (SRV-31).
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com");
 
 function h($s): string { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 function plain(string $s, int $max): string { return trim(mb_substr(preg_replace('/\s+/u', ' ', $s) ?? '', 0, $max)); }
@@ -56,7 +58,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 		elseif ($place === null) $error = 'Diesen Betrieb finden wir nicht mehr. Bitte noch einmal suchen.';
 		elseif ($advertiser === '' || $email === null) $error = 'Bitte Auftraggeber und eine gültige E-Mail-Adresse angeben.';
 		elseif (empty($_POST['bedingungen'])) $error = 'Bitte den Werbebedingungen zustimmen.';
-		elseif (!rate_ok('partner_kasse', 10)) $error = 'Zu viele Versuche. Bitte in einer Stunde noch einmal.';
+		// Eine offene Kasse hält die Gegend 30 Minuten. Damit niemand Gegenden dauerhaft „gerade gebucht“ hält: je Anschluss
+		// 10 in der Stunde und 20 am Tag, je E-Mail-Adresse 5 am Tag (SRV-29).
+		elseif (!rate_ok('partner_kasse', 10) || !rate_ok('partner_kasse_tag', 20, 86400)
+			|| !rate_ok('partner_kasse_' . substr(sha1((string) $email), 0, 16), 5, 86400, false)) $error = 'Zu viele Versuche. Bitte später noch einmal.';
 		else {
 			$tile = sponsor_tile((float) $place['lat'], (float) $place['lon']);
 			// Sofort sperren: Zwei, die gleichzeitig dieselbe freie Gegend buchen, bekämen sonst beide eine Kasse.
@@ -66,13 +71,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 				$error = 'Diese Gegend ist gerade vergeben.';
 			} else {
 				$now = time();
-				$pdo->prepare('INSERT INTO sponsors (tile, place_id, kind, name, lat, lon, street, city, phone, website, hours, text, advertiser, email, created_at, updated_at)
-					VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$tile, $place['id'], $place['kind'], $place['name'], $place['lat'], $place['lon'],
-					$place['street'], $place['city'], $place['phone'], $place['website'], $place['hours'], $text, $advertiser, $email, $now, $now]);
+				$cancel = new_secret(18);
+				$pdo->prepare('INSERT INTO sponsors (tile, place_id, kind, name, lat, lon, street, city, phone, website, hours, text, advertiser, email, created_at, updated_at, cancel_hash)
+					VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$tile, $place['id'], $place['kind'], $place['name'], $place['lat'], $place['lon'],
+					$place['street'], $place['city'], $place['phone'], $place['website'], $place['hours'], $text, $advertiser, $email, $now, $now, secret_hash($cancel)]);
 				$id = (int) $pdo->lastInsertId();
 				$pdo->exec('COMMIT');
 				try {
-					$co = stripe_checkout(['id' => $id, 'email' => $email, 'name' => $place['name']], $price, site_url());
+					$co = stripe_checkout(['id' => $id, 'email' => $email, 'name' => $place['name'], 'cancel' => $cancel], $price, site_url());
 					$pdo->prepare('UPDATE sponsors SET checkout_id = ? WHERE id = ?')->execute([$co['id'], $id]);
 					header('Location: ' . $co['url'], true, 303);
 					exit;
@@ -99,9 +105,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 	}
 }
 
-// Kasse abgebrochen: Die Gegend wird sofort wieder frei.
-if (isset($_GET['abgebrochen'])) {
-	$pdo->prepare("DELETE FROM sponsors WHERE id = ? AND status = 'pending'")->execute([(int) $_GET['abgebrochen']]);
+// Kasse abgebrochen: Die Gegend wird sofort wieder frei – nur mit dem Geheimnis aus dem Rücksprung von Stripe (SRV-07).
+if (isset($_GET['abgebrochen']) && is_string($_GET['t'] ?? null) && $_GET['t'] !== '') {
+	$pdo->prepare("DELETE FROM sponsors WHERE id = ? AND status = 'pending' AND cancel_hash = ?")
+		->execute([(int) $_GET['abgebrochen'], secret_hash((string) $_GET['t'])]);
 }
 
 $thanks = null;
@@ -145,8 +152,8 @@ function holder_note(PDO $pdo, array $p): array
 <?php if ($manage !== null): ?><meta name="robots" content="noindex"><?php endif; ?>
 <style>
 	@font-face { font-family: Bri; src: url(/fonts/bricolage-grotesque-latin.woff2) format("woff2"); font-weight: 200 800; }
-	:root { --bg: #F6F6F8; --surface: #FFFFFF; --ink: #241E2B; --ink2: #69627A; --accent: #EE6A24; --soft: #FDEBDF; --line: #E8E6EE; --bad: #B3261E; }
-	@media (prefers-color-scheme: dark) { :root { --bg: #16141A; --surface: #211E26; --ink: #F1EEF4; --ink2: #B3ACBF; --accent: #FF8746; --soft: #3A2A20; --line: #302B37; --bad: #FF8A80; } }
+	:root { --bg: #F6F6F8; --surface: #FFFFFF; --ink: #241E2B; --ink2: #69627A; --accent: #EE6A24; --accent-text: #B5470F; --soft: #FDEBDF; --line: #E8E6EE; --bad: #B3261E; }
+	@media (prefers-color-scheme: dark) { :root { --bg: #16141A; --surface: #211E26; --ink: #F1EEF4; --ink2: #B3ACBF; --accent: #FF8746; --accent-text: #FF8746; --soft: #3A2A20; --line: #302B37; --bad: #FF8A80; } }
 	* { box-sizing: border-box; margin: 0; }
 	body { background: var(--bg); color: var(--ink); font: 17px/1.5 -apple-system, system-ui, sans-serif; padding: 32px 16px 64px; }
 	main { max-width: 36rem; margin: 0 auto; }
@@ -161,14 +168,14 @@ function holder_note(PDO $pdo, array $p): array
 	.row { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 	.row b { color: var(--ink); }
 	.small { font-size: 14px; color: var(--ink2); }
-	.free { color: var(--accent); font-weight: 600; font-size: 14px; white-space: nowrap; }
+	.free { color: var(--accent-text); font-weight: 600; font-size: 14px; white-space: nowrap; }
 	.taken { color: var(--ink2); font-size: 14px; white-space: nowrap; }
 	.ad { display: inline-block; font-size: 13px; font-weight: 600; color: var(--ink2); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
 	label { display: block; font-weight: 600; margin: 14px 0 4px; }
 	input[type=text], input[type=email] { width: 100%; font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 	.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; color: var(--ink2); }
 	.check input { margin-top: 5px; }
-	button, .button { display: inline-block; font: inherit; font-weight: 600; border: 0; cursor: pointer; background: var(--accent); color: #fff; text-decoration: none; padding: 13px 22px; border-radius: 999px; margin-top: 16px; }
+	button, .button { display: inline-block; font: inherit; font-weight: 600; border: 0; cursor: pointer; background: var(--accent); color: #241E2B; text-decoration: none; padding: 13px 22px; border-radius: 999px; margin-top: 16px; }
 	button.quiet { background: var(--soft); color: var(--ink); }
 	button:disabled { opacity: .45; cursor: not-allowed; }
 	.error { color: var(--bad); font-weight: 600; }
@@ -273,7 +280,7 @@ function holder_note(PDO $pdo, array $p): array
 
 <?php else: ?>
 	<h1>Ganz oben, wenn jemand in deiner Gegend sucht.</h1>
-	<p>ThisDog zeigt Hundemenschen Tierärzte, Hundefriseure, Tierbedarf, Hundeschulen, Tierheime, Pensionen und hundefreundliche Lokale in der Nähe. Je Gegend – rund 3 × 3 km – gibt es <b>einen</b> Partnerplatz ganz oben in der Liste und auf der Karte.</p>
+	<p>ThisDog zeigt Hundemenschen Tierarztpraxen, Hundesalons, Tierbedarf, Hundeschulen, Tierheime, Pensionen und hundefreundliche Lokale in der Nähe. Je Gegend – rund 3 × 3 km – gibt es <b>einen</b> Partnerplatz ganz oben in der Liste und auf der Karte.</p>
 	<ul>
 		<li>Immer als <span class="ad">Anzeige</span> gekennzeichnet. Die übrige Liste bleibt nach Entfernung sortiert; Bewertungen und Daten sind nicht käuflich.</li>
 		<li><?= h(euro($price)) ?> im Monat, jederzeit zum Monatsende kündbar.</li>
@@ -297,7 +304,7 @@ function holder_note(PDO $pdo, array $p): array
 	</a>
 	<?php endforeach; ?>
 	<?php if ($live): ?>
-	<h2>Aktuelle Partner</h2>
+	<h2>Aktuelle Partnerbetriebe</h2>
 	<p class="small">Wer gerade einen Platz hat – damit niemand rätseln muss, was in ThisDog bezahlt ist.</p>
 	<ul class="plain"><?php foreach ($live as $l): ?><li><?= h($l['name']) ?> <span class="small">· <?= h(SERVICE_KINDS[$l['kind']] ?? '') ?><?= $l['city'] ? ' · ' . h($l['city']) : '' ?></span></li><?php endforeach; ?></ul>
 	<?php endif; ?>

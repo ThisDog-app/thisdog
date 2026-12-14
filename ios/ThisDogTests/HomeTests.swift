@@ -22,8 +22,8 @@ struct HomeTests {
         let line = { (walking: Bool, walked: Bool, last: Day?, seed: Int) in
             HomeScreen.dogLine(walking: walking, walkedToday: walked, lastWalk: last, today: today, hour: 9, seed: seed)
         }
-        #expect(line(true, false, today, 0) == "Hier riecht's super!")
-        #expect(line(false, true, today, 0) == "Schön war's. Jetzt Sofa?")
+        #expect(line(true, false, today, 0) == "Hier riecht’s super!")
+        #expect(line(false, true, today, 0) == "Schön war’s. Jetzt Sofa?")
         #expect(line(false, false, nil, 0) == "Unsere erste Runde! Ich bin so bereit.")
         #expect(line(false, false, today.adding(days: -3), 0) == "Hallo? Die Leine vermisst mich.")
         #expect(line(false, false, today.adding(days: -1), 0) == "Aufstehen! Die Wiese wartet.")

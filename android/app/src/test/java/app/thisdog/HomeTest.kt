@@ -29,8 +29,8 @@ class HomeTest {
     @Test fun dogLine() {
         val today = Day.today()
         fun line(walking: Boolean, walked: Boolean, last: Day?, seed: Int) = Home.dogLine(walking, walked, last, today, 9, seed)
-        assertEquals("Hier riecht's super!", line(true, false, today, 0))
-        assertEquals("Schön war's. Jetzt Sofa?", line(false, true, today, 0))
+        assertEquals("Hier riecht’s super!", line(true, false, today, 0))
+        assertEquals("Schön war’s. Jetzt Sofa?", line(false, true, today, 0))
         assertEquals("Unsere erste Runde! Ich bin so bereit.", line(false, false, null, 0))
         assertEquals("Hallo? Die Leine vermisst mich.", line(false, false, today.addingDays(-3), 0))
         assertEquals("Aufstehen! Die Wiese wartet.", line(false, false, today.addingDays(-1), 0))

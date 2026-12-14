@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.progressSemantics
 import app.thisdog.data.Account
 import app.thisdog.data.Graph
 import app.thisdog.gassi.WalkRecorder
@@ -123,7 +126,11 @@ fun OnboardingScreen(startStep: Int = 0, finish: () -> Unit) {
     val shownSide by animateDpAsState(if (logoSide >= 90.dp) logoSide else 0.dp, label = "logo")
 
     Column(Modifier.fillMaxSize().background(p.soft).windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
-        ProgressLeash((step.ordinal + 1f) / Step.entries.size, Modifier.fillMaxWidth().height(52.dp).padding(top = 8.dp))
+        // Gezählt werden nur die Schritte, die es gibt: Ohne Konto fällt der Schlüssel weg.
+        val steps = Step.entries.filter { it != Step.KEY || a.signedIn }
+        val at = steps.indexOf(step).coerceAtLeast(0)
+        ProgressLeash((at + 1f) / steps.size, Modifier.fillMaxWidth().height(52.dp).padding(top = 8.dp)
+            .semantics { contentDescription = L.t("Schritt %1\$s von %2\$s", at + 1, steps.size) }.progressSemantics((at + 1f) / steps.size))
         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { regionHeight = with(density) { it.height.toDp() } }, contentAlignment = Alignment.BottomCenter) {
             // Stella liegt hinter dem Inhalt: Sie nimmt keinen Platz weg und lässt sich nicht antippen.
             if (shownSide >= 90.dp) StellaMark(typed.length + step.ordinal * 1000, Modifier.padding(bottom = 12.dp).size(shownSide))
@@ -136,19 +143,21 @@ fun OnboardingScreen(startStep: Int = 0, finish: () -> Unit) {
                                 Copy(L.t("Schön, dass ihr da seid. Der Rest geht schnell, und alles andere kannst du auch später eintragen."))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Box(Modifier.border(1.5.dp, p.accent.copy(alpha = .35f), androidx.compose.foundation.shape.CircleShape)) { AvatarPicker(Avatar.DOG, name, 64.dp, true, L.t("Foto auswählen")) }
-                                    SoftField(name, { name = it }, L.t("Name"), Modifier.weight(1f), TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 24.sp))
+                                    SoftField(name, { name = it }, L.t("Name"), Modifier.weight(1f), TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 24.sp),
+                                        keyboard = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words, imeAction = androidx.compose.ui.text.input.ImeAction.Next), showLabel = false)
                                 }
-                                Text(L.t("Wir sind schon in einem Rudel"), color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { inPack = true; step = Step.PACK }.padding(vertical = 6.dp))
+                                TextLink(L.t("Wir sind schon in einem Rudel")) { inPack = true; step = Step.PACK }
                             }
                             Step.DETAILS -> {
                                 Head(L.t("Erzähl uns von %1\$s.", dog))
                                 Copy(L.t("Damit Futtermenge, Ratgeber und Erinnerungen zu %1\$s passen. Ungefähr reicht.", dogAcc))
-                                SoftField(breed, { breed = it }, L.t("Rasse, zum Beispiel Schnauzer"))
-                                ReiterLeiste(listOf("f" to L.t("Hündin"), "m" to L.t("Rüde"), "" to L.t("Keine Angabe")), sex) { sex = it }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(L.t("Geburtstag bekannt"), color = p.ink, modifier = Modifier.weight(1f))
-                                    Switch(knowsBirth, { knowsBirth = it }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+                                SoftField(breed, { breed = it }, L.t("Rasse"), hint = L.t("zum Beispiel Schnauzer"),
+                                    keyboard = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words))
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(L.t("Hündin oder Rüde?"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink2)
+                                    ReiterLeiste(listOf("f" to L.t("Hündin"), "m" to L.t("Rüde"), "" to L.t("Keine Angabe")), sex) { sex = it }
                                 }
+                                SwitchRow(L.t("Geburtstag bekannt"), knowsBirth) { knowsBirth = it }
                                 if (knowsBirth) BirthRow(birth) { birth = it }
                             }
                             Step.WALKS -> {
@@ -165,24 +174,24 @@ fun OnboardingScreen(startStep: Int = 0, finish: () -> Unit) {
                                 if (a.joining) JoiningNote()
                                 (packMessage ?: a.joinMessage)?.let { Text(it, fontSize = 14.sp, color = p.health) }
                                 if (withEmail || a.state is Account.State.LinkSent) SignInForm(L.t("Schon ein Konto mit E-Mail? Du bekommst einen Code, ein Passwort brauchst du nicht."))
-                                else Text(L.t("Mit E-Mail anmelden"), color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { withEmail = true }.padding(vertical = 6.dp))
+                                else TextLink(L.t("Mit E-Mail anmelden")) { withEmail = true }
                             } else {
                                 Head(L.t("Wer kümmert sich noch um %1\$s?", dogAcc))
-                                Copy(L.t("Partner, Eltern, Hundesitter: Im Rudel seht ihr alle dieselben Termine und Runden. Einladen geht mit einem QR-Code oder Link, ohne E-Mail und ohne Passwort.", dog))
+                                Copy(L.t("Partner:in, Eltern, Hundesitter:in – im Rudel seht ihr alle dieselben Termine und Runden. Einladen geht mit einem QR-Code oder Link, ohne E-Mail und ohne Passwort.", dog))
                                 inviteUrl?.let { InviteCard(it, inviteRole) }
                                 packMessage?.let { Text(it, fontSize = 14.sp, color = p.health) }
                             }
                             Step.KEY -> {
                                 Head(L.t("Falls alle Telefone weg sind."))
                                 Copy(L.t("Eure Daten sind so verschlüsselt, dass nicht einmal wir sie lesen können. Darum gibt es einen Schlüssel, mit dem du jederzeit wieder an alles kommst. Heb ihn einmal gut auf."))
-                                if (keySaved) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { LineIcon(Sym.CHECK, p.accent, 20.dp); Text(L.t("Gesichert"), color = p.accent, fontWeight = FontWeight.SemiBold) }
+                                if (keySaved) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { LineIcon(Sym.CHECK, p.accent, 20.dp); Text(L.t("Gesichert"), color = p.accentText, fontWeight = FontWeight.SemiBold) }
                             }
                             Step.DONE -> {
                                 Head(L.t("%1\$s wartet schon.", dog.replaceFirstChar { it.uppercase() }))
                                 Copy(L.t("Zwei Dinge für später, wenn du magst:"))
                                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Hint(L.t("Notfallpass"), L.t("Ein QR-Code am Halsband, falls %1\$s einmal wegläuft. Du findest ihn im Reiter Hund.", dog))
-                                    Hint(L.t("Neue Hundefreunde"), L.t("Spielt %1\$s auf der Wiese mit einem anderen Hund? Zeig unter Gassi im Reiter Freunde deinen QR-Code, dann seid ihr verbunden.", dog))
+                                    Hint(L.t("Notfallpass"), L.t("Ein QR-Code am Halsband, falls %1\$s einmal wegläuft. Du findest ihn im Bereich Hund.", dog))
+                                    Hint(L.t("Neue Hundefreunde"), L.t("Spielt %1\$s auf der Wiese mit einem anderen Hund? Zeig im Bereich Gassi unter Freunde deinen QR-Code, dann seid ihr verbunden.", dog))
                                 }
                             }
                         }
@@ -191,25 +200,26 @@ fun OnboardingScreen(startStep: Int = 0, finish: () -> Unit) {
             }
         }
         Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp).imePadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            @Composable fun later(go: () -> Unit) = Text(L.t("Später"), color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable(onClick = go).heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 8.dp))
+            @Composable fun later(text: String = L.t("Später"), go: () -> Unit) = QuietButton(text, Modifier.fillMaxWidth(), onClick = go)
+            val wide = Modifier.fillMaxWidth()
             when (step) {
-                Step.NAME -> PrimaryButton(L.t("Weiter"), enabled = name.isNotBlank()) { next() }
-                Step.DETAILS -> PrimaryButton(L.t("Weiter")) { next() }
-                Step.WALKS -> { PrimaryButton(L.t("Standort erlauben")) { locate.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }; later { next() } }
-                Step.REMINDERS -> { PrimaryButton(L.t("Mitteilungen erlauben")) {
+                Step.NAME -> ConfirmButton(L.t("Weiter"), wide, enabled = name.isNotBlank()) { next() }
+                Step.DETAILS -> ConfirmButton(L.t("Weiter"), wide) { next() }
+                Step.WALKS -> { ConfirmButton(L.t("Standort freigeben"), wide) { locate.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }; later { next() } }
+                Step.REMINDERS -> { ConfirmButton(L.t("Mitteilungen erlauben"), wide) {
                     if (Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else { Reminders.setEnabled(context, true); Reminders.schedule(context); next() }
                 }; later { next() } }
                 Step.PACK -> when {
-                    inPack -> { PrimaryButton(L.t("QR-Code scannen"), enabled = !a.joining) { scan() }; later { inPack = false; step = Step.NAME } }
-                    inviteUrl != null -> PrimaryButton(L.t("Weiter")) { step = if (a.recoveryCode() != null) Step.KEY else Step.DONE }
+                    inPack -> { AccentButton(L.t("QR-Code scannen"), wide, enabled = !a.joining, icon = Sym.CAMERA) { scan() }; later(L.t("Doch einen neuen Hund anlegen")) { inPack = false; step = Step.NAME } }
+                    inviteUrl != null -> ConfirmButton(L.t("Weiter"), wide) { step = if (a.recoveryCode() != null) Step.KEY else Step.DONE }
                     else -> {
-                        PrimaryButton(L.t("Jemanden einladen"), enabled = !working) { choosesRole = true }
+                        AccentButton(L.t("Rudelmitglied einladen"), wide, enabled = !working, icon = Sym.PERSON_ADD) { choosesRole = true }
                         later { step = Step.DONE }
                     }
                 }
-                Step.KEY -> if (keySaved) PrimaryButton(L.t("Weiter")) { next() } else { PrimaryButton(L.t("Schlüssel ansehen")) { showKey = a.recoveryCode() ?: demoRecovery() }; later { next() } }
-                Step.DONE -> PrimaryButton(L.t("Los geht's")) { finish() }
+                Step.KEY -> if (keySaved) ConfirmButton(L.t("Weiter"), wide) { next() } else { ConfirmButton(L.t("Schlüssel ansehen"), wide) { showKey = a.recoveryCode() ?: demoRecovery() }; later { next() } }
+                Step.DONE -> AccentButton(L.t("Los geht’s"), wide) { finish() }
             }
         }
     }
@@ -230,18 +240,19 @@ private fun BirthRow(iso: String, onChange: (String) -> Unit) {
     val p = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     val day = Day.parse(iso) ?: Day.today()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface).clickable { open = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(p.surface).clickable(role = androidx.compose.ui.semantics.Role.Button) { open = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(L.t("Geboren am"), color = p.ink, modifier = Modifier.weight(1f))
-        Text("${day.day}. ${Day.MONTH[day.month - 1]} ${day.year}", color = p.accent, fontWeight = FontWeight.SemiBold)
+        Text("${day.day}. ${Day.MONTH[day.month - 1]} ${day.year}", color = p.accentText, fontWeight = FontWeight.SemiBold)
     }
     if (open) {
         val zone = java.time.ZoneOffset.UTC
         val state = rememberDatePickerState(day.date.atStartOfDay(zone).toInstant().toEpochMilli(), selectableDates = object : SelectableDates {
             override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= System.currentTimeMillis()
         })
-        DatePickerDialog({ open = false }, confirmButton = {
-            TextButton({ state.selectedDateMillis?.let { onChange(java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString()) }; open = false }) { Text(L.t("Fertig"), color = p.accent) }
-        }, dismissButton = { TextButton({ open = false }) { Text(L.t("Abbrechen"), color = p.ink) } }) { DatePicker(state) }
+        AppDialog({ open = false }, wide = true, text = { DatePicker(state, colors = DatePickerDefaults.colors(containerColor = p.paper)) }) {
+            DialogConfirm(L.t("Fertig")) { state.selectedDateMillis?.let { onChange(java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString()) }; open = false }
+            DialogCancel { open = false }
+        }
     }
 }
 
@@ -268,12 +279,12 @@ fun SignInForm(intro: String) {
                 Text(L.t("Die Mail an %1\$s ist unterwegs. Gib den Code aus der Mail ein.", sentTo), color = p.ink2)
                 SoftField(code, { v -> code = v.filter(Char::isDigit).take(6); if (code.length == 6) run { a.enterCode(code) } }, L.t("Code"),
                     textStyle = TextStyle(fontFamily = DisplayNarrow, fontWeight = FontWeight.Bold, fontSize = 34.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center), keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
-                Text(L.t("Andere Adresse"), color = p.accent, modifier = Modifier.clickable { a.startOver() })
+                TextLink(L.t("Andere Adresse")) { a.startOver() }
             }
             else -> {
                 Text(intro, color = p.ink2, lineHeight = 23.sp)
-                SoftField(email, { email = it }, L.t("E-Mail-Adresse"), keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
-                PrimaryButton(L.t("Anmeldecode schicken"), enabled = !working && "@" in email) { run { a.requestLink(email.trim()) } }
+                SoftField(email, { email = it }, L.t("E-Mail-Adresse"), keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = androidx.compose.ui.text.input.ImeAction.Send))
+                ConfirmButton(L.t("Anmeldecode schicken"), Modifier.fillMaxWidth(), enabled = !working && "@" in email) { run { a.requestLink(email.trim()) } }
             }
         }
         message?.let { Text(it, fontSize = 14.sp, color = p.health) }
@@ -285,21 +296,26 @@ fun SignInForm(intro: String) {
 fun RecoveryDialog(code: String, onSaved: () -> Unit, onDismiss: () -> Unit) {
     val p = LocalPalette.current; val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
         DialogBars()
         Column(Modifier.fillMaxSize().background(p.paper).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text(L.t("Fertig"), color = p.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.End).clickable(onClick = onDismiss).padding(8.dp))
+            TextLink(L.t("Fertig"), Modifier.align(Alignment.End).padding(horizontal = 8.dp), onClick = onDismiss)
             Head(L.t("Falls alle Telefone weg sind"))
             Copy(L.t("Mit diesem Schlüssel kommst du wieder an die Termine, Impfungen und Runden deines Hundes. Heb ihn gut auf, am besten in deinem Passwortmanager oder ausgedruckt bei den Impfpapieren."))
             Text(code, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(16.dp)).padding(16.dp))
-            Button({
+            ConfirmButton(if (copied) L.t("Kopiert") else L.t("Kopieren"), Modifier.fillMaxWidth(), icon = Sym.COPY) {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                 val clip = android.content.ClipData.newPlainText("ThisDog", code)
                 // Android blendet den Inhalt in der Vorschau der Zwischenablage aus.
                 clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                clipboard.setPrimaryClip(clip)
                 copied = true; onSaved()
-            }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White)) { Text(if (copied) L.t("Kopiert") else L.t("Kopieren")) }
-            OutlinedButton({ printCode(context, code); onSaved() }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(50)) { Text(L.t("Ausdrucken"), color = p.accent) }
+                // Nach zwei Minuten wieder weg – wenn bis dahin nichts anderes kopiert wurde.
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    runCatching { if (clipboard.primaryClip?.getItemAt(0)?.text?.toString() == code) clipboard.clearPrimaryClip() }
+                }, 120_000)
+            }
+            SecondaryButton(L.t("Ausdrucken"), Modifier.fillMaxWidth(), icon = Sym.PRINT) { printCode(context, code); onSaved() }
             Text(L.t("Niemand außer dir kann ihn ersetzen, auch wir nicht. Und wer ihn hat und in euer Konto kommt, kann eure Daten lesen. Zeig ihn also nur Menschen, denen du deinen Hund anvertrauen würdest."), fontSize = 13.sp, color = p.ink2)
         }
     }

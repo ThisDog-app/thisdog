@@ -26,10 +26,12 @@ $pdo = db();
 $email = admin_or_404($pdo);
 
 header('Content-Type: text/html; charset=utf-8');
-// Zahlen über Nutzer gehören in keinen Zwischenspeicher und in keinen Index.
+// Zahlen über Nutzer:innen gehören in keinen Zwischenspeicher und in keinen Index.
 header('Cache-Control: no-store, private');
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
+// Tiefenverteidigung gegen eingeschleustes Skript: nur Eigenes, keine fremden Rahmen, Formulare nur hierher (SRV-31).
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 
 /* ============================ Erheben ============================ */
 

@@ -26,19 +26,52 @@ data class EmergencySnapshot(
 
 @Serializable data class EmergencyStatus(val active: Boolean, val url: String? = null, val updatedAt: Int? = null, val views: Int? = null, val lastViewAt: Int? = null)
 
-/** Notfallpass freigeben, aktualisieren, sperren (api/emergency.php). */
-class Emergency(private val account: Account) {
-    private val store get() = account.store
+/**
+ * Notfallpass freigeben, aktualisieren, sperren (api/emergency.php). `memory` merkt sich je Rudel, ob der Pass
+ * freigegeben ist und welcher Stand zuletzt hinausging – damit die Seite nach Änderungen anderswo (Profil, Medikamente,
+ * ein anderes Mitglied) von selbst nachzieht.
+ */
+class Emergency(private val account: Account, private val memory: android.content.SharedPreferences? = null, private val dog: DogStore? = null) {
+    private val store get() = dog ?: account.store
     private val pack get() = store.packID ?: 0
 
-    suspend fun status() = ThisDogJson.decodeFromJsonElement(EmergencyStatus.serializer(), account.api.get("emergency.php", mapOf("action" to "status", "pack" to "$pack")))
+    suspend fun status(): EmergencyStatus =
+        ThisDogJson.decodeFromJsonElement(EmergencyStatus.serializer(), account.api.get("emergency.php", mapOf("action" to "status", "pack" to "$pack")))
+            .also { remember(it.active, null) }
+
+    private fun card() = ThisDogJson.encodeToJsonElement(EmergencySnapshot.serializer(), EmergencySnapshot.from(store))
+    private fun photo() = store.avatars.firstOrNull { it.id == Avatar.DOG }?.jpeg
+    /** Ein stabiler Fingerabdruck dessen, was hinausginge (SHA-256, nicht `hashCode`). */
+    private fun stamp(): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest((card().toString() + "|" + (photo() ?: "")).toByteArray()).joinToString("") { "%02x".format(it) }
 
     suspend fun publish(): EmergencyStatus {
-        val card = ThisDogJson.encodeToJsonElement(EmergencySnapshot.serializer(), EmergencySnapshot.from(store))
-        val photo = store.avatars.firstOrNull { it.id == Avatar.DOG }?.jpeg
-        val body = JsonObject(buildMap { put("pack", JsonPrimitive(pack)); put("card", card); photo?.let { put("photo", JsonPrimitive(it)) } })
-        return ThisDogJson.decodeFromJsonElement(EmergencyStatus.serializer(), account.api.post("emergency.php", mapOf("action" to "publish"), body))
+        val photo = photo()
+        val body = JsonObject(buildMap { put("pack", JsonPrimitive(pack)); put("card", card()); photo?.let { put("photo", JsonPrimitive(it)) } })
+        val done = ThisDogJson.decodeFromJsonElement(EmergencyStatus.serializer(), account.api.post("emergency.php", mapOf("action" to "publish"), body))
+        remember(done.active, stamp())
+        return done
     }
 
-    suspend fun revoke() { account.api.post("emergency.php", mapOf("action" to "revoke"), JsonObject(mapOf("pack" to JsonPrimitive(pack)))) }
+    suspend fun revoke() {
+        account.api.post("emergency.php", mapOf("action" to "revoke"), JsonObject(mapOf("pack" to JsonPrimitive(pack))))
+        remember(false, null)
+    }
+
+    private fun remember(active: Boolean, stamp: String?) {
+        val m = memory ?: return
+        if (pack == 0) return
+        m.edit().apply {
+            putBoolean("aktiv-$pack", active)
+            if (!active) remove("stand-$pack") else stamp?.let { putString("stand-$pack", it) }
+        }.apply()
+    }
+
+    /** Ist der Pass freigegeben und hat sich seit dem letzten Veröffentlichen etwas geändert: neu veröffentlichen. Nur Besitzer:innen. */
+    suspend fun refreshIfChanged() {
+        val m = memory ?: return
+        if (pack == 0 || !account.signedIn || account.isSitter(store) || !m.getBoolean("aktiv-$pack", false)) return
+        if (m.getString("stand-$pack", null) == stamp()) return
+        runCatching { publish() }
+    }
 }

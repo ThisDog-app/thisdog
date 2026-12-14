@@ -1,0 +1,293 @@
+{
+  "beta": true,
+  "releases": [
+    {
+      "date": "2026-12-14",
+      "ios": 25,
+      "android": "1.22",
+      "items": [
+        "Kommentare neu gestaltet: Das Gespräch hängt an der Leine, jede Stimme mit ihrem Bild daran. Sticker sehen aus wie echte Aufkleber, das Eingabefeld schwebt über dem Gespräch.",
+        "In der Vorschau unter Berichten sitzen Sticker jetzt auf Höhe des Namens und nicht mehr darüber.",
+        "Ruhigere Zeilen in „Neues“ und eine klarere Begrüßung auf der Startseite.",
+        "Überfällige Impfungen und Entwurmungen zeigen im Ring, wie lange sie schon fällig sind, etwa „+18 Tage“."
+      ]
+    },
+    {
+      "date": "2026-12-14",
+      "ios": 24,
+      "android": "1.21",
+      "items": [
+        "Neu: „Neues“ – der Feed des Rudels. Berichte, Runden, Fütterungen, Termine und Tagebuch stehen nach Tagen sortiert an einem Ort, auch ohne Mitteilungen. Ein Punkt am Tab zeigt, wenn andere etwas eingetragen haben.",
+        "Berichte und Runden lassen sich mit Herz und anderen Reaktionen versehen und kommentieren, auch mit Stickern. Doppelt aufs Foto tippen gibt ein Herz.",
+        "Füttern und Gaben nachtragen: mit Tag und Uhrzeit, bis 14 Tage zurück. Auch bestehende Einträge lassen sich auf einen anderen Tag legen.",
+        "Runden nachtragen geht jetzt direkt von der Startseite und aus „Neues“. Bei nachgetragenen Runden lässt sich auch die Strecke ändern.",
+        "Mitteilungen nennen den Hund beim Namen: „Anna war mit Stella unterwegs.“",
+        "Antippen einer Mitteilung aus dem Rudel führt in „Neues“, direkt zum passenden Eintrag.",
+        "Food-Check und Ratgeber findest du jetzt beim Hund unter „Wissen“ und auf der Startseite."
+      ]
+    },
+    {
+      "date": "2026-11-16",
+      "ios": 23,
+      "android": "1.20",
+      "items": [
+        "Tippst du eine Mitteilung an, landest du direkt in der passenden Ansicht.",
+        "[iOS] Die App stürzt beim Antippen einer Mitteilung nicht mehr ab.",
+        "Tippst du während einer Bearbeitung auf eine Mitteilung, kannst du erst sichern. Angefangene Eingaben gehen nirgends mehr verloren.",
+        "[Android] Dialoge haben jetzt gut sichtbare Buttons, wie auf dem iPhone.",
+        "Termin-Serien: Änderungen gelten wahlweise für „Nur dieser Termin“, „Dieser und alle folgenden“ oder „Alle Termine“.",
+        "Feste Kalendereinträge wie die Zeckensaison öffnen ihren Artikel im Ratgeber.",
+        "„Runde“ auf der Startseite öffnet gleich den Reiter Runden.",
+        "Neu in den Einstellungen: „Was ist neu“ zeigt, was sich mit jeder Fassung geändert hat.",
+        "Eigenes Notfall-Symbol: ein Schild mit Kreuz.",
+        "Texte gendern jetzt mit Doppelpunkt, etwa Besitzer:in und Hundesitter:in. Das Feld „Notizen“ im Termin heißt jetzt „Details“.",
+        "Die Abrechnung für Hundesitter:innen sieht auf iPhone und Android gleich aus. Die Strähne „Sonntage in Folge“ gibt es nicht mehr."
+      ]
+    },
+    {
+      "date": "2026-11-14",
+      "ios": 22,
+      "android": "1.19",
+      "items": [
+        "Einladungen zeigen erst eine Vorschau. Du trittst erst bei, wenn du „Beitreten“ tippst.",
+        "Buttons überarbeitet: klarer gestuft und besser lesbar, hell wie dunkel.",
+        "Wechselst du das Konto, bleiben deine Hunde erhalten.",
+        "Hundefreund:innen sehen deinen Standort erst, wenn du 200 m vom Start entfernt bist.",
+        "Wer aus dem Rudel entfernt wurde, kommt mit einem alten Einladungslink nicht zurück.",
+        "[iOS] Runden lassen sich löschen. Ohne Standortfreigabe zeigt die Runde einen Hinweis mit dem Weg in die Einstellungen.",
+        "[iOS] Besser lesbar mit großer Schrift und auf kleinen iPhones.",
+        "[Android] Ein Datum wählst du jetzt im Kalender, statt es zu tippen. Vor dem Löschen fragt die App nach."
+      ]
+    },
+    {
+      "date": "2026-11-14",
+      "android": "1.18",
+      "items": [
+        "Anmeldung sicherer gemacht.",
+        "Kein Absturz mehr bei „Runde starten“ auf Android 16.0."
+      ]
+    },
+    {
+      "date": "2026-11-14",
+      "ios": 21,
+      "android": "1.17",
+      "items": [
+        "Termine bekommen ihr Symbol aus dem Titel: Tierarzt, Impfung, Medikament, Hundeschule, Friseur, Urlaub, Läufigkeit und mehr.",
+        "Du siehst es in der Zeitleiste, beim nächsten Termin und unter „Was sonst ansteht“.",
+        "Lange Titel werden kleiner, statt abgeschnitten zu werden."
+      ]
+    },
+    {
+      "date": "2026-11-13",
+      "ios": 20,
+      "android": "1.16",
+      "items": [
+        "Beim Hundebild wählst du den Ausschnitt selbst: zoomen und verschieben. Die Einladung zeigt genau diesen Ausschnitt.",
+        "Versorgung: ThisDog fragt nach, wenn etwas ungewöhnlich wirkt, etwa eine zweite Fütterung kurz nach der ersten.",
+        "Einen Eintrag kannst du 6 Sekunden lang rückgängig machen.",
+        "Tippst du einen Eintrag an, siehst du Uhrzeit und Notiz und kannst ihn löschen. Der Verlauf reicht 14 Tage zurück.",
+        "Weniger Mitteilungen ums Füttern: höchstens eine je Person in 30 Minuten.",
+        "Das Gassi-Blatt passt jetzt auch auf kurze Bildschirme.",
+        "[Android] Antippen einer erledigten Zeile löscht keine Einträge anderer mehr."
+      ]
+    },
+    {
+      "date": "2026-11-13",
+      "ios": 19,
+      "android": "1.15",
+      "items": [
+        "Einladungen mit Bild: Beim Teilen schickt die App ein persönliches Bild mit Foto und Namen deines Hundes mit.",
+        "In iMessage erscheint es als Vorschau, bei WhatsApp und Co. als Bild.",
+        "Links ins Rudel oder zur Freundschaft zeigen ein Vorschaubild.",
+        "Nichts davon liegt unverschlüsselt auf dem Server.",
+        "[Android] Der QR-Code zeigt seine Rundungen wieder vollständig.",
+        "[iOS] Überschriften laufen nicht mehr zu breit."
+      ]
+    },
+    {
+      "date": "2026-11-13",
+      "ios": 18,
+      "items": [
+        "Erste Fassung, die es auch über TestFlight gibt."
+      ]
+    },
+    {
+      "date": "2026-11-12",
+      "ios": 17,
+      "android": "1.14",
+      "items": [
+        "„Wer übernimmt?“: Bei jedem Termin kann jemand aus dem Rudel zusagen, bei Serien auch für einzelne Tage.",
+        "Kommentare am Termin, auch von Hundesitter:innen.",
+        "Du siehst beides im Kalender, unter „Was sonst ansteht“, im Tagesplan und in „Neu im Rudel“.",
+        "Die Erinnerung nennt, wer übernimmt.",
+        "Mitteilungen, wenn jemand einen Termin kommentiert oder übernimmt."
+      ]
+    },
+    {
+      "date": "2026-11-12",
+      "ios": 16,
+      "android": "1.13",
+      "items": [
+        "Kein doppeltes Konto mehr: Deine Anmeldung übersteht eine Neuinstallation.",
+        "Im Rudel siehst du, wann jemand zuletzt aktiv war.",
+        "Besitzer:innen bekommen einen Hinweis, wenn jemand zweimal im Rudel steht.",
+        "Du bleibst angemeldet, solange du die App nutzt.",
+        "Der Futterrechner nimmt das zuletzt eingetragene Gewicht.",
+        "Das Rudel hat eine eigene Leiste unter dem Hundeprofil. Wiederholung und Hund wählst du im Termin aus einem Menü."
+      ]
+    },
+    {
+      "date": "2026-11-12",
+      "ios": 15,
+      "android": "1.12",
+      "items": [
+        "Kürzere Einladungslinks. Alte Links gelten weiter.",
+        "Der QR-Code der Einladung trägt das ThisDog-Zeichen in der Mitte.",
+        "[iOS] Der Scanner erkennt die kurzen Links."
+      ]
+    },
+    {
+      "date": "2026-11-12",
+      "ios": 14,
+      "android": "1.11",
+      "items": [
+        "Mehrere Hunde: dein eigener und die, die du als Hundesitter:in betreust, jeder für sich.",
+        "Kalender und Runden zeigen alle Hunde mit Namen. Nach der Runde fragt die App: „Wer war dabei?“",
+        "Neue Startseite mit Tagesplan zum Abhaken: Mahlzeiten, Medikamente, Runde und Fälligkeiten.",
+        "Medikamente mit Erinnerung und „Gegeben“.",
+        "Für Hundesitter:innen: Übergabe-Steckbrief, Berichte mit Foto und eine Abrechnung.",
+        "Unterwegs festhalten: Pipi, Kot, Erbrochenes, Durchfall. Runden lassen sich nachtragen.",
+        "„Wer kommt mit?“ vor der Runde, Läufigkeit mit Vorhersage und Dokumente zum Hund."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "ios": 13,
+      "android": "1.10",
+      "items": [
+        "Neuer Reiter Adressen: Tierarztpraxen, Hundesalons, Tierbedarf, Hundeschulen, Tierheime, Pensionen und Lokale in deiner Nähe.",
+        "Je Gegend ein Partnerplatz, klar als Anzeige gekennzeichnet.",
+        "Spruch des Tages auf der Startseite, jeden Tag ein neuer.",
+        "[Android] Der Hundename wird ohne überflüssige Leerzeichen gespeichert."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "ios": 12,
+      "items": [
+        "Startseite: „Draußen“ mit dem Wetter jetzt und in der nächsten Stunde, dazu die Temperatur des Asphalts.",
+        "Die zwei nächsten Termine im Rudel auf einen Blick.",
+        "Gleiche Markierung für die Leiste unten, Food-Check und Ratgeber und die Reiter."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "ios": 11,
+      "items": [
+        "Asphalt-Temperatur genauer: aus Sonnenstand, Wolken und Wind.",
+        "Ohne Wetter zeigt die App keinen geschätzten Wert mehr.",
+        "Watch und Widgets rechnen genauso."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "ios": 10,
+      "items": [
+        "Mitteilungen und die Live-Aktivität für Runden von der Watch kommen jetzt auch in der Download-Fassung an.",
+        "Food-Check und Ratgeber: gleich breite Hälften, die Liste springt bei der Auswahl nach oben.",
+        "Der Asphalt-Rechner holt das Wetter neu.",
+        "Startseite aufgeräumt."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "ios": 9,
+      "android": "1.9",
+      "items": [
+        "Rudel: Mitglieder entfernen und Einladungslinks ungültig machen.",
+        "Der Abgleich holt jetzt alles, auch bei sehr vielen Einträgen.",
+        "Keine doppelten Termine mehr im Kalender des Telefons. Ältere Serien bleiben sichtbar.",
+        "ThisDog ist jetzt Open Source.",
+        "[iOS] Watch: Ein veralteter Stand blockiert nichts mehr, Befehle von der Watch melden sich zurück."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "ios": 8,
+      "android": "1.8",
+      "items": [
+        "Anmeldung sicherer gemacht.",
+        "Der Abgleich landet nie im falschen Rudel.",
+        "Anmelden auf einem neuen Gerät funktioniert wie ein Beitritt.",
+        "Das Profil speichert nur, was du geändert hast.",
+        "„Erledigt“ legt keine doppelte Auffrischung mehr an.",
+        "[Android] Kalender, Einladungslinks, Runden im Hintergrund und der Start ohne Netz funktionieren zuverlässiger."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "ios": 7,
+      "android": "1.7",
+      "items": [
+        "Wer einem Rudel beitritt, wird nicht mehr nach dem Hundenamen gefragt.",
+        "Der Notfallpass speichert nur geänderte Felder und überschreibt nichts Neueres."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "android": "1.6",
+      "items": [
+        "Termine mit Beginn und Ende, mit Uhrzeit oder ganztägig.",
+        "Das Ende wandert mit, die Dauer ist sichtbar.",
+        "Mehrtägige Termine im Kalender und im Kalender des Telefons."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "android": "1.5",
+      "items": [
+        "Beim Beitreten gelten Profil und Hundebild des Rudels.",
+        "Der Einladungslink bleibt sichtbar, solange er gilt."
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "android": "1.4",
+      "items": [
+        "Runde abschließen statt beenden.",
+        "Einchecken während der Runde.",
+        "Neue Merkmale für Orte: Kotbeutelspender und getrennte Bereiche für große und kleine Hunde.",
+        "HEIC-Fotos aus der Galerie."
+      ]
+    },
+    {
+      "date": "2026-11-09",
+      "android": "1.3",
+      "items": [
+        "Rollen im Rudel: Einladung als Besitzer:in oder Hundesitter:in.",
+        "Tipp ein Mitglied an, um Rolle und Mitteilungen einzustellen.",
+        "Mitteilung an alle, wenn ein Hund entlaufen ist."
+      ]
+    },
+    {
+      "date": "2026-11-09",
+      "android": "1.2",
+      "items": [
+        "Gesundheitstagebuch: Stichworte, Text und Foto, im Rudel verschlüsselt geteilt, mit Zusammenfassung für die Tierarztpraxis.",
+        "Hund entlaufen: Der Notfallpass wird zum Steckbrief mit Ort und Hinweis zum Teilen.",
+        "Ein roter Hinweis auf der Startseite erreicht das ganze Rudel."
+      ]
+    },
+    {
+      "date": "2026-11-09",
+      "android": "1.1",
+      "items": [
+        "Rudel ohne E-Mail: Ein Konto entsteht von selbst, sobald du einlädst oder beitrittst.",
+        "Einladung als QR-Code zeigen und scannen.",
+        "Eine Einladung gilt sieben Tage und für mehrere Personen.",
+        "Einladungslinks öffnen direkt die App.",
+        "Der Food-Check findet nach einem Update die neue Liste."
+      ]
+    }
+  ]
+}

@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +53,10 @@ object HomeDemo { var stupsen = false }
 /** Was die Startseite entscheidet, getrennt von der Darstellung (wie HomeScreen.swift). */
 object Home {
     fun salute(hour: Int = java.time.LocalTime.now().hour) = when (hour) { in 5..10 -> L.t("Guten Morgen"); in 11..17 -> L.t("Hallo"); else -> L.t("Guten Abend") }
+    /** „Stellas“, aber „Max’“, „Luz’“, „Felix’“: Namen auf s, ß, x, z und ce bekommen nur einen Apostroph. */
+    fun genitive(name: String): String =
+        if (L.isGerman.not()) name else if (name.lowercase().let { n -> n.endsWith("s") || n.endsWith("ß") || n.endsWith("x") || n.endsWith("z") || n.endsWith("ce") }) "$name’" else "${name}s"
+
     fun headline(walking: Boolean, walkedToday: Boolean) =
         if (walking) L.t("Ihr seid unterwegs.") else if (walkedToday) L.t("Schön, ihr wart heute schon draußen.") else L.t("Zeit für eine Runde?")
     /** Die nächsten Orte, an denen ihr noch nicht eingecheckt habt. */
@@ -63,8 +68,8 @@ object Home {
     /** Der Spruch zur Lage. Bleibt über den Tag gleich und wechselt erst beim Stupsen (`seed`). */
     fun dogLine(walking: Boolean, walkedToday: Boolean, lastWalk: Day?, today: Day, hour: Int, seed: Int): String {
         val lines = when {
-            walking -> listOf(L.t("Hier riecht's super!"), L.t("Nicht so schnell, ich les noch!"), L.t("Da! Ein Stock!"))
-            walkedToday -> listOf(L.t("Schön war's. Jetzt Sofa?"), L.t("Ich bin wunschlos. Fast. Leckerli?"), L.t("Morgen wieder? Morgen wieder!"))
+            walking -> listOf(L.t("Hier riecht’s super!"), L.t("Nicht so schnell, ich les noch!"), L.t("Da! Ein Stock!"))
+            walkedToday -> listOf(L.t("Schön war’s. Jetzt Sofa?"), L.t("Ich bin wunschlos. Fast. Leckerli?"), L.t("Morgen wieder? Morgen wieder!"))
             lastWalk == null -> listOf(L.t("Unsere erste Runde! Ich bin so bereit."), L.t("Raus? Raus! Raus?!"), L.t("Ich hol schon mal die Leine."))
             lastWalk.daysUntil(today) >= 3 -> listOf(L.t("Hallo? Die Leine vermisst mich."), L.t("Die Wiese hat nach uns gefragt."), L.t("Ich hab schon alles hier beschnüffelt."))
             hour < 11 -> listOf(L.t("Aufstehen! Die Wiese wartet."), L.t("Raus? Raus! Raus?!"), L.t("Ich hol schon mal die Leine."))
@@ -81,7 +86,7 @@ object Home {
  * darunter die Woche und Orte, an denen ihr noch nicht wart. Quer steht die Frage fest links.
  */
 @Composable
-fun HomeScreen(wide: Boolean, onTab: (AppTab) -> Unit, onPlace: (Place) -> Unit, onPack: () -> Unit, onSettings: () -> Unit, onEmergency: () -> Unit = {}) {
+fun HomeScreen(wide: Boolean, onTab: (AppTab) -> Unit, onPlace: (Place) -> Unit, onPack: () -> Unit, onSettings: () -> Unit, onEmergency: () -> Unit = {}, onKnowledge: () -> Unit = {}) {
     val p = LocalPalette.current; val store = Graph.store; val context = LocalContext.current
     val rec = WalkRecorder
     val quer = isQuer()
@@ -109,32 +114,45 @@ fun HomeScreen(wide: Boolean, onTab: (AppTab) -> Unit, onPlace: (Place) -> Unit,
     val walking = rec.phase != Phase.IDLE
     val last = store.walks.maxByOrNull { it.start }
 
-    val greeting: @Composable () -> Unit = {
+    val greeting: @Composable () -> Unit = { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Mit mehreren Hunden: welcher gerade gewählt ist.
+        DogSwitcher()
         // Entlaufen: steht über allem, bei allen im Rudel.
         if (store.profile.isLost) LostDogBanner(onEmergency)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AvatarView(store.avatars.firstOrNull { it.id == Avatar.DOG }?.jpeg, dog, 52.dp, isDog = true)
-            Text(if (store.profile.ownerName.isEmpty()) Home.salute() else "${Home.salute()}, ${store.profile.ownerName}", fontFamily = Display, fontSize = 19.sp, lineHeight = 24.sp, color = p.ink2, maxLines = 2, modifier = Modifier.weight(1f))
+            // Gruß leise, Name groß: klare Stufen statt einer grauen Zeile.
+            val name = store.profile.ownerName
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                if (name.isEmpty()) Text(Home.salute(), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = p.ink, maxLines = 1)
+                else {
+                    Text("${Home.salute()},", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink2, maxLines = 1)
+                    Text(name, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 30.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             Row {
-                RoundButton(Sym.GROUP, L.t("Rudel"), 44.dp, p.ink2, onPack)
-                RoundButton(Sym.SETTINGS, L.t("Einstellungen"), 44.dp, p.ink2, onSettings)
+                SymbolButton(Sym.GROUP, L.t("Rudel"), outlined = false, onClick = onPack)
+                SymbolButton(Sym.SETTINGS, L.t("Einstellungen"), outlined = false, onClick = onSettings)
             }
         }
-    }
+        WhatsNewHint()
+    } }
+    // Heute schon draußen gewesen: Die Karte wird kleiner, der Tagesplan darüber ist jetzt wichtiger.
+    val compact = !walking && todayWalks.isNotEmpty() && !quer
     val walkCard: @Composable (Modifier) -> Unit = { m ->
-        Column(m.clip(RoundedCornerShape(32.dp)).background(p.soft).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(Home.headline(walking, todayWalks.isNotEmpty()), fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 27.sp, lineHeight = 32.sp, color = p.ink)
+        Column(m.clip(RoundedCornerShape(32.dp)).background(p.soft).padding(if (compact) 16.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+            Text(Home.headline(walking, todayWalks.isNotEmpty()), fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = if (compact) 21.sp else 27.sp, lineHeight = if (compact) 26.sp else 32.sp, color = p.ink)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 SpeechBubble(Home.dogLine(walking, todayWalks.isNotEmpty(), last?.day, today, java.time.LocalTime.now().hour, today.date.dayOfYear + boops), Modifier.weight(1f))
-                BoopableMark(boops, 108.dp, { boops++ }) { markCenter = it }
+                BoopableMark(boops, if (compact) 72.dp else 108.dp, { boops++ }) { markCenter = it }
             }
             Text(when {
                 walking -> L.t("%1\$s bis jetzt. Viel Spaß!", WalkText.distance(rec.meters))
                 todayWalks.isNotEmpty() -> L.t("Heute %1\$s in %2\$s", WalkText.distance(todayWalks.sumOf { it.meters }), WalkText.duration(todayWalks.sumOf { it.seconds }))
-                last == null -> L.t("Tipp auf Start, wenn ihr losgeht. Das Telefon kann in die Tasche.")
-                else -> if (dog.isEmpty()) L.t("Eure letzte Runde: %1\$s, %2\$s.", lastWalkText(last.day, today), WalkText.distance(last.meters)) else L.t("%1\$ss letzte Runde: %2\$s, %3\$s.", dog, lastWalkText(last.day, today), WalkText.distance(last.meters))
+                last == null -> L.t("Tipp auf „Runde starten“, wenn ihr losgeht. Das Telefon kann in die Tasche.")
+                else -> if (dog.isEmpty()) L.t("Eure letzte Runde: %1\$s, %2\$s.", lastWalkText(last.day, today), WalkText.distance(last.meters)) else L.t("%1\$s letzte Runde: %2\$s, %3\$s.", Home.genitive(dog), lastWalkText(last.day, today), WalkText.distance(last.meters))
             }, fontSize = if (quer) 15.sp else 16.sp, lineHeight = if (quer) 20.sp else 22.sp, color = p.ink2)
-            // Quer füllt die Karte die Spalte: Der Knopf steht dann unten, beim Daumen.
+            // Quer füllt die Karte die Spalte: Der Button steht dann unten, beim Daumen.
             if (quer) Spacer(Modifier.weight(1f, fill = true))
             PrimaryButton(if (walking) L.t("Zur Runde") else if (todayWalks.isEmpty()) L.t("Runde starten") else L.t("Noch eine Runde"), Modifier.padding(top = 4.dp)) {
                 if (!walking && rec.hasPermission(context)) rec.start(context)
@@ -158,62 +176,88 @@ fun HomeScreen(wide: Boolean, onTab: (AppTab) -> Unit, onPlace: (Place) -> Unit,
                     val far = spot?.let { WalkText.distance(Track.distance(it, pl.coordinate)) }
                     HomeRow(if (pl.isDogZone) Sym.PAW else Sym.PARK, pl.name, listOfNotNull(pl.label.takeIf { it != pl.name }, far?.let { L.t("%1\$s entfernt", it) }).joinToString(", ")) { onPlace(pl) }
                 }
-                loading -> CircularProgressIndicator(Modifier.padding(16.dp), color = p.accent)
+                loading -> CircularProgressIndicator(Modifier.padding(16.dp).semantics { contentDescription = L.t("Orte werden gesucht") }, color = p.accentText)
                 spot == null -> {
                     Text(L.t("Erlaube den Standort, dann zeigt dir ThisDog Parks und Hundezonen in der Nähe."), fontSize = 15.sp, color = p.ink2)
-                    Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).clickable {
+                    TextLink(L.t("Standort freigeben"), icon = Sym.MY_LOCATION) {
                         locate.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LineIcon(Sym.MY_LOCATION, p.accent, 20.dp); Text(L.t("Standort freigeben"), color = p.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 else -> Text(L.t("Ihr kennt schon alle Orte in der Nähe. Kennst du noch einen? Trag ihn in Gassi ein."), fontSize = 15.sp, color = p.ink2)
             }
         }
     }
-    val entries = CalendarBuilder.all(store.events, Graph.content.seasonal) + CalendarBuilder.dogEntries(store.profile, store.dues)
+    // Was ansteht, aus dem Kalender aller Hunde.
+    val entries = Graph.dogs.entries(Graph.content.seasonal)
     val upcoming: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(L.t("Was sonst ansteht"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, color = p.ink, modifier = Modifier.padding(bottom = 6.dp))
             // Die nächsten zwei Termine aus dem Rudelkalender.
-            NextUp.upcoming(entries, 2).forEach { e ->
-                HomeRow(Sym.CALENDAR, e.plainTitle, NextUp.remaining(e)) { onTab(AppTab.KALENDER) }
+            // Wer übernimmt, steht dabei; Kommentare zählt eine kleine Sprechblase.
+            NextUp.upcoming(entries, 2, allDayToday = true).forEach { e ->
+                val talk = entryTalk(e)
+                HomeRow(EventSymbol.of(e) ?: Sym.CALENDAR, if (e.dogName.isEmpty()) e.plainTitle else "${e.dogName}: ${e.plainTitle}",
+                    listOfNotNull(NextUp.remaining(e), talk?.takeText).joinToString(", "), trailing = talk?.let { { TalkBadges(it) } }) { onTab(AppTab.KALENDER) }
             }
-            store.dues.firstOrNull()?.let { d ->
+            // Was bis heute fällig ist, steht im Tagesplan; hier nur, was noch kommt.
+            store.dues.firstOrNull { it.due > today || it.id !in store.markableDueIds }?.let { d ->
                 val n = today.daysUntil(d.due)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.weight(1f)) {
-                        HomeRow(Sym.EMERGENCY, d.title, if (n < 0) L.t("%1\$s, seit %2\$s Tagen fällig", d.kind, -n) else if (n == 0) L.t("%1\$s, heute fällig", d.kind) else if (n == 1) L.t("%1\$s, in 1 Tag fällig", d.kind) else L.t("%1\$s, in %2\$s Tagen fällig", d.kind, n)) { onTab(AppTab.HUND) }
+                        HomeRow(Sym.EMERGENCY, d.title, if (n == -1) L.t("%1\$s, seit gestern fällig", d.kind) else if (n < 0) L.t("%1\$s, seit %2\$s Tagen fällig", d.kind, -n) else if (n == 0) L.t("%1\$s, heute fällig", d.kind) else if (n == 1) L.t("%1\$s, in 1 Tag fällig", d.kind) else L.t("%1\$s, in %2\$s Tagen fällig", d.kind, n)) { onTab(AppTab.HUND) }
                     }
-                    if (store.canMarkDone(d)) DoneChip { store.markDone(d.id) }
+                    if (store.canMarkDone(d)) DoneChip { if (store.markDone(d.id)) UndoNote.show(L.t("%1\$s erledigt", d.title)) { store.undoMarkDone() } }
                 }
             }
-            HomeRow(Sym.SEARCH, L.t("Darf mein Hund das fressen?"), L.t("Im Food-Check nachsehen")) { onTab(AppTab.WISSEN) }
+            HomeRow(Sym.SEARCH, L.t("Darf mein Hund das fressen?"), L.t("Im Food-Check nachsehen"), onClick = onKnowledge)
         }
     }
+    // Der Alltag: Betreuung, Tagesplan, alle Hunde, was die anderen eingetragen haben.
+    var handoverOpen by remember { mutableStateOf(false) }
+    var reportFor by remember { mutableStateOf<app.thisdog.data.DogStore?>(null) }
+    val sitterCard: @Composable () -> Unit = { SitterCard({ handoverOpen = true }) { reportFor = Graph.store } }
+    // Ein übernommener Termin im Tagesplan öffnet sich hier, mit seinem Vorkommen.
+    // Ein Versorgungs-Eintrag aus „Neu im Rudel“ öffnet sein Detailblatt.
+    var careOpen by remember { mutableStateOf<Pair<app.thisdog.data.DogStore, String>?>(null) }
+    var eventOpen by remember { mutableStateOf<Triple<app.thisdog.data.DogStore, DogEvent, Day>?>(null) }
+    val plan: @Composable () -> Unit = { TodayPlan({
+        // Die Zeile „Runde“ öffnet die Runden, nicht „Wohin“ (wie auf iOS).
+        gassiUi.selected = null; gassiUi.shownWalk = null; gassiUi.reiter = GassiReiter.RUNDEN; onTab(AppTab.GASSI)
+    }, { handoverOpen = true }) { s, id, d -> s.event(id)?.let { eventOpen = Triple(s, it, d) } } }
+    val allDogs: @Composable () -> Unit = { AllDogsToday() }
+    // Was andere zuletzt eingetragen haben – kurz; alles Weitere steht im Feed „Neues“.
+    val news: @Composable () -> Unit = { FeedTeaser { onTab(AppTab.NEUES) } }
+    // Vermisst: Der fröhliche Spruch und „Noch eine Runde“ passen nicht – oben steht der rote Steckbrief.
+    val lost = store.profile.isLost
     val bottom = dockClearance()
     Box(Modifier.fillMaxSize().background(p.paper).onGloballyPositioned { screenOrigin = it.boundsInRoot().topLeft }) {
         when {
             quer -> Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                // Die Frage nach der Runde steht fest links, der Knopf bleibt immer in Reichweite. Rechts läuft der Rest.
-                BoxWithConstraints(Modifier.width(350.dp).fillMaxHeight()) {
+                // Die Frage nach der Runde steht fest links, der Button bleibt immer in Reichweite. Rechts läuft der Rest.
+                if (!lost) BoxWithConstraints(Modifier.width(350.dp).fillMaxHeight()) {
                     val height = maxHeight - 20.dp
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) { walkCard(Modifier.fillMaxWidth().heightIn(min = height)) }
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
-                    greeting(); OutsideBlock { onTab(AppTab.GASSI) }; upcoming(); weekBlock(); discover()
+                    greeting(); sitterCard(); plan(); allDogs(); news(); OutsideBlock { onTab(AppTab.GASSI) }; upcoming(); weekBlock(); discover()
                 }
             }
             wide -> Row(Modifier.fillMaxSize().statusBarsPadding()) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 24.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(40.dp)) { greeting(); walkCard(Modifier.fillMaxWidth()); OutsideBlock { onTab(AppTab.GASSI) }; weekBlock() }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 24.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(40.dp)) { upcoming(); discover() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 24.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(40.dp)) { greeting(); sitterCard(); plan(); if (!lost) walkCard(Modifier.fillMaxWidth()); OutsideBlock { onTab(AppTab.GASSI) }; weekBlock() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 24.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(40.dp)) { allDogs(); news(); upcoming(); discover() }
             }
             else -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(36.dp)) {
-                greeting(); walkCard(Modifier.fillMaxWidth()); OutsideBlock { onTab(AppTab.GASSI) }; upcoming(); weekBlock(); discover()
+                greeting(); sitterCard(); plan(); if (!lost) walkCard(Modifier.fillMaxWidth()); allDogs(); news(); OutsideBlock { onTab(AppTab.GASSI) }; upcoming(); weekBlock(); discover()
             }
         }
         PawBurst(boops, markCenter - screenOrigin)
+        CareUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = bottom - 12.dp))
     }
+    CareRefusedNote()
+    careOpen?.let { (s, id) -> CareSheet(s, id) { careOpen = null } }
+    if (handoverOpen) HandoverScreen(Graph.store) { handoverOpen = false }
+    reportFor?.let { ReportEditor(it) { reportFor = null } }
+    eventOpen?.let { (s, ev, d) -> EventEditor(ev, s, isNew = false, day = d) { eventOpen = null } }
 }
 
 /** Was ThisDog gerade zu sagen hat: eine weiße Blase, das Schwänzchen zeigt zum Maskottchen. */
@@ -270,7 +314,7 @@ private fun PawBurst(trigger: Int, center: Offset) {
 private fun lastWalkText(day: Day, today: Day) = when (val n = day.daysUntil(today)) { 0 -> L.t("heute"); 1 -> L.t("gestern"); in 2..6 -> L.t("vor %1\$d Tagen", n); else -> L.t("am %1\$s", day.shortText) }
 
 @Composable
-private fun HomeRow(sym: String, title: String, line: String, onClick: () -> Unit) {
+private fun HomeRow(sym: String, title: String, line: String, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         LineIcon(sym, p.accent, 26.dp)
@@ -278,6 +322,7 @@ private fun HomeRow(sym: String, title: String, line: String, onClick: () -> Uni
             Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 2)
             if (line.isNotEmpty()) Text(line, fontSize = 15.sp, color = p.ink2)
         }
+        trailing?.invoke()
         LineIcon(Sym.RIGHT, p.ink3, 16.dp)
     }
 }

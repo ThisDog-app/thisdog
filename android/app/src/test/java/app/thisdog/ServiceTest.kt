@@ -76,7 +76,7 @@ class ServiceTest {
         assertEquals(emptyList<ServiceKind>(), ServiceFilter.chips(emptyList()))
         assertEquals(listOf("vet", "groomer", "shop", "school", "shelter", "boarding", "cafe"), ServiceKind.entries.map { it.key })
         assertEquals(listOf("tierarzt", "schere", "laden", "pfeife", "herz", "haus", "tasse"), ServiceKind.entries.map { it.icon })
-        assertEquals(listOf("Tierärzte", "Hundefriseure", "Tierbedarf", "Hundeschulen", "Tierheime", "Pensionen", "Lokale"), ServiceKind.entries.map { it.chip })
+        assertEquals(listOf("Tierärzt:innen", "Hundefriseur:innen", "Tierbedarf", "Hundeschulen", "Tierheime", "Pensionen", "Lokale"), ServiceKind.entries.map { it.chip })
     }
 
     @Test fun filtersByChipAndQuery() {
@@ -89,6 +89,8 @@ class ServiceTest {
         assertEquals(listOf("1", "3"), ServiceFilter.list(list, null, "prater").map { it.id })
         assertEquals(listOf("1"), ServiceFilter.list(list, "vet", "PRATER").map { it.id })
         assertEquals(listOf("1", "2"), ServiceFilter.list(list, null, "tierarzt").map { it.id })
+        assertEquals(listOf("1", "2"), ServiceFilter.list(list, null, "Tierärzte").map { it.id })
+        assertEquals(listOf("1", "2"), ServiceFilter.list(list, null, "Tierärzt:innen").map { it.id })
         assertEquals(listOf("2"), ServiceFilter.list(list, null, "huber").map { it.id })
         assertEquals(emptyList<Service>(), ServiceFilter.list(list, "shop", "huber"))
     }

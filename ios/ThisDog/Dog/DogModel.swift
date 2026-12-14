@@ -22,7 +22,7 @@ struct DogProfile: Codable, Hashable, Sendable {
     var ownerPhone = ""
     /// Trägt einen AirTag oder einen Tracker für „Wo ist?“ – dann bietet Gassi den Weg dorthin an.
     var tracker = false
-    /// Entlaufen: seit wann („JJJJ-MM-TTTHH:MM“, leer = alles gut), wo zuletzt gesehen, was ein Finder wissen sollte.
+    /// Entlaufen: seit wann („JJJJ-MM-TTTHH:MM“, leer = alles gut), wo zuletzt gesehen, was Finder:innen wissen sollten.
     /// Steht im Profil, damit das ganze Rudel es sofort sieht.
     var lostSince = ""
     var lostWhere = ""
@@ -43,8 +43,14 @@ struct DogProfile: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func s(_ k: CodingKeys) -> String { ((try? c.decodeIfPresent(String.self, forKey: k)) ?? nil) ?? "" }
         name = s(.name); breed = s(.breed); birthdate = s(.birthdate); chip = s(.chip); sex = s(.sex)
-        weightKg = (try? c.decodeIfPresent(Double.self, forKey: .weightKg)) ?? nil
-        targetWeightKg = (try? c.decodeIfPresent(Double.self, forKey: .targetWeightKg)) ?? nil
+        // Zahlen auch als Text („12,5“, ältere Fassungen und die Web-App): sonst ginge das Gewicht still verloren.
+        func number(_ k: CodingKeys) -> Double? {
+            if let d = (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil { return d }
+            guard let t = (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil else { return nil }
+            return Double(t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+        }
+        weightKg = number(.weightKg)
+        targetWeightKg = number(.targetWeightKg)
         activity = s(.activity).isEmpty ? "normal" : s(.activity)
         neutered = ((try? c.decodeIfPresent(Bool.self, forKey: .neutered)) ?? nil) ?? false
         vetName = s(.vetName); vetPhone = s(.vetPhone); allergies = s(.allergies)
@@ -139,10 +145,34 @@ struct Medication: Codable, Hashable, Sendable {
     var dose = ""
     var from = ""
     var to = ""
+    /// Uhrzeiten der Gaben („HH:mm“), aufsteigend. Leer: ein Medikament ohne feste Gaben (nur Beginn und Ende).
+    var times: [String] = []
     var u: Double = 0
+
+    /// Gibt es an diesem Tag Gaben? Von `from` bis `to`; leeres `to` heißt laufend, leeres `from` ab sofort.
+    func runs(on day: Day) -> Bool {
+        if let a = Day(iso: from), day < a { return false }
+        if let b = Day(iso: to), day > b { return false }
+        return true
+    }
+
+    /// „Apoquel 1/2 Tablette“
+    var label: String { [name.isEmpty ? String(localized: "Medikament") : name, dose].filter { !$0.isEmpty }.joined(separator: " ") }
 }
 
-/// Ein Eintrag im Gesundheitstagebuch: was auffiel und wann, auf Wunsch mit Foto. Beim Tierarzt zeigt man dann den
+extension Medication {
+    enum CodingKeys: String, CodingKey { case id, name, dose, from, to, times, u }
+
+    /// Ältere Datensätze haben noch keine Uhrzeiten.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.or(.name, ""); dose = c.or(.dose, ""); from = c.or(.from, ""); to = c.or(.to, "")
+        times = c.or(.times, []); u = c.or(.u, 0)
+    }
+}
+
+/// Ein Eintrag im Gesundheitstagebuch: was auffiel und wann, auf Wunsch mit Foto. In der Tierarztpraxis zeigt man dann den
 /// Verlauf, statt zu raten, ob es letzte oder vorletzte Woche war.
 struct HealthNote: Codable, Hashable, Sendable, Identifiable {
     var id: String

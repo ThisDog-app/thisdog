@@ -9,7 +9,9 @@ declare(strict_types=1);
  *   POST ?action=confirm  {t}       → löst ihn ein, setzt die Sitzung
  *   POST ?action=start              → Konto ohne E-Mail für dieses Gerät, setzt die Sitzung
  *   GET  ?action=me                 → wer ist angemeldet (email kann null sein)
- *   POST ?action=logout             → Sitzung beenden
+ *   POST ?action=logout  {token?, everywhere?} → Sitzung beenden (token: APNs-Kennung dieses Geräts austragen;
+ *                                     everywhere: alle Sitzungen des Kontos)
+ *   POST ?action=delete  {transfer?: {"<Rudel>": <Mitglied>}} → Konto löschen; je Rudel vorher an ein Mitglied übertragen
  *
  * Ein Passwort gibt es bewusst nicht: kein Zurücksetzen, keine Wiederverwendung
  * aus anderen Diensten, nichts, was gestohlen werden könnte. Wer Zugriff auf
@@ -21,6 +23,7 @@ require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/lib-db.php';
 require_once __DIR__ . '/lib-mail.php';
 require_once __DIR__ . '/auth-session.php';
+require_once __DIR__ . '/lib-pack.php';
 
 const LOGIN_TTL = 1200;            // 20 Minuten für den Link aus der Mail
 const PENDING_COOKIE = 'stella_pending';
@@ -70,9 +73,9 @@ function json_body(): array
 function action_request(): void
 {
 	$body = json_body();
-	$email = clean_email((string) ($body['email'] ?? ''));
+	$email = clean_email(str_in($body, 'email'));
 
-	// Zwei Grenzen: eine gegen den einzelnen Absender, eine gegen breite
+	// Zwei Grenzen: eine gegen einzelne Absender:innen, eine gegen breite
 	// Versuche von derselben Leitung aus.
 	if (!rate_ok('auth_ip', 12, 3600)) {
 		respond(['error' => 'rate_limited'], 429);
@@ -101,9 +104,12 @@ function action_request(): void
 	// erst beim Einlösen, damit ein Vertipper sie nicht belegt. Gehört die Adresse schon einem Konto,
 	// meldet der Link dort an.
 	$session = current_session($pdo);
-	$account = find_account($pdo, $email)
-		?? ($session !== null && $session['email'] === null ? ['id' => (int) $session['account_id']] : null)
-		?? create_account($pdo, $email);
+	$device = $session !== null && $session['email'] === null ? (int) $session['account_id'] : null;
+	$account = find_account($pdo, $email);
+	// Ein Konto, das nur durch ein früheres Anfordern dieser Adresse entstand und nie benutzt wurde, hält die Adresse
+	// nicht fest: Will ein Gerätekonto sie hinzufügen, hängt sie an das Gerätekonto (SRV-20).
+	if ($account !== null && $device !== null && account_unused($pdo, (int) $account['id'])) $account = null;
+	$account = $account ?? ($device !== null ? ['id' => $device] : null) ?? create_account($pdo, $email);
 
 	// Zwei Wege zum selben Konto: der Link für den Browser, der Code für das
 	// Gerät, auf dem jemand ihn eintippt. Aus einer Mail heraus öffnet sich
@@ -221,10 +227,10 @@ function login_mail_text(string $link, string $code): string
 /**
  * Der Klick auf den Link – und warum er noch nichts anmeldet.
  *
- * Zwischen Absender und Postfach sitzen Prüfdienste, die jeden Link in einer
+ * Zwischen Absender:in und Postfach sitzen Prüfdienste, die jeden Link in einer
  * Nachricht selbst aufrufen, bevor ein Mensch sie überhaupt sieht. Wer das
  * Öffnen als Anmeldung wertet, verschenkt sie an einen Virenscanner: Der
- * Vorgang ist verbraucht, und der Empfänger liest «abgelaufen».
+ * Vorgang ist verbraucht, und die Person im Postfach liest «abgelaufen».
  *
  * Deshalb prüft dieser Aufruf nur und reicht das Geheimnis an die App weiter.
  * Eingelöst wird es erst durch `confirm` – ein POST, ausgelöst von einem
@@ -280,7 +286,7 @@ function action_confirm(): void
 {
 	if (!rate_ok('auth_confirm', 30, 3600)) respond(['error' => 'rate_limited'], 429);
 
-	$secret = (string) (json_body()['t'] ?? '');
+	$secret = str_in(json_body(), 't');
 	$token = $secret === '' ? null : find_login_token($secret);
 	if ($token === null) respond(['error' => 'expired'], 410);
 
@@ -309,6 +315,15 @@ function action_confirm(): void
 	// zwei – die Bedingung in der Abfrage lässt nur eines gewinnen.
 	// Eine Adresse für ein Gerätekonto: nur in dessen App (dort den Code eintippen), nicht in einem fremden Browser.
 	if (!attach_allowed($pdo, $token)) respond(['error' => 'use_code'], 409);
+
+	// Nur der eigene Link meldet um. Ein fremder Link (geschickt per Nachricht) trägt nicht die Spur dieses Geräts; ohne
+	// diese Prüfung meldete er eine App still auf das Konto der Absender:in um – ein Gerätekonto ohne E-Mail wäre verloren,
+	// und die Daten des Hundes landeten beim nächsten Einladungslink bei dieser Person. Aus der App oder auf einem schon
+	// angemeldeten Gerät gilt der Link deshalb nur mit passender Spur; sonst bleibt es beim Code aus der Mail.
+	$ausApp = preg_match('~^(ThisDog/|okhttp/)~', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')) === 1;
+	$angemeldet = current_session($pdo);
+	$anderesKonto = $angemeldet !== null && (int) $angemeldet['account_id'] !== (int) $token['account_id'];
+	if (!$gleicherSpeicher && ($ausApp || $anderesKonto)) respond(['error' => 'use_code'], 409);
 
 	$used = $pdo->prepare('UPDATE login_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL');
 	$used->execute([$now, $token['token_hash']]);
@@ -419,9 +434,26 @@ function attach_allowed(PDO $pdo, array $token): bool
 	return $session !== null && (int) $session['account_id'] === (int) $token['account_id'];
 }
 
+/** Nie angemeldet, keine Sitzung, in keinem Rudel: entstand nur durch das Anfordern eines Links. */
+function account_unused(PDO $pdo, int $accountId): bool
+{
+	$s = $pdo->prepare(<<<'SQL'
+		SELECT 1 FROM accounts a WHERE a.id = ? AND a.last_seen_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id = a.id)
+		  AND NOT EXISTS (SELECT 1 FROM pack_members m WHERE m.account_id = a.id)
+	SQL);
+	$s->execute([$accountId]);
+	return $s->fetchColumn() !== false;
+}
+
 function attach_email(PDO $pdo, int $accountId, string $email): void
 {
 	if ($email === '') return;
+	// Ein unbenutztes Konto mit derselben Adresse (siehe account_unused) weicht dem, das sie jetzt bestätigt hat.
+	$other = find_account($pdo, $email);
+	if ($other !== null && (int) $other['id'] !== $accountId && account_unused($pdo, (int) $other['id'])) {
+		$pdo->prepare('DELETE FROM accounts WHERE id = ?')->execute([(int) $other['id']]);
+	}
 	try {
 		$pdo->prepare('UPDATE accounts SET email = ? WHERE id = ? AND email IS NULL')->execute([$email, $accountId]);
 	} catch (PDOException $e) {
@@ -450,7 +482,14 @@ function action_start(): void
 	$id = create_device_account($pdo);
 	mark_seen($pdo, $id, time());
 	start_session($pdo, $id);
-	melde_neues_konto($pdo, 'ohne E-Mail (Gerät)');
+	// Gerätekonten entstehen ohne Anmeldung. Eine Mail je Konto ließe jeden das Postfach des Betreibers (dasselbe wie für
+	// die Anmeldemails) leeren; deshalb höchstens eine Übersicht am Tag (SRV-10).
+	if (rate_ok('melde_geraete', 1, 86400, false)) {
+		$n = $pdo->prepare('SELECT COUNT(*) FROM accounts WHERE email IS NULL AND created_at > ?');
+		$n->execute([time() - 86400]);
+		notify_owner('Neue Gerätekonten bei ThisDog', 'Konten ohne E-Mail in den letzten 24 Stunden: ' . (int) $n->fetchColumn()
+			. "\n\nWeitere Gerätekonten heute werden nicht einzeln gemeldet.");
+	}
 	respond(['ok' => true, 'signedIn' => true, 'email' => null]);
 }
 
@@ -504,8 +543,8 @@ function action_code(): void
 	if (!rate_ok('auth_code', 30, 3600)) respond(['error' => 'rate_limited'], 429);
 
 	$body = json_body();
-	$email = clean_email((string) ($body['email'] ?? ''));
-	$code = preg_replace('/\D/', '', (string) ($body['code'] ?? ''));
+	$email = clean_email(str_in($body, 'email'));
+	$code = preg_replace('/\D/', '', str_in($body, 'code'));
 
 	if ($email === null || strlen((string) $code) !== 6) {
 		respond(['error' => 'bad_code'], 422);
@@ -541,10 +580,12 @@ function action_code(): void
 
 	if (!$token) respond(['error' => 'bad_code'], 422);
 
-	// Fehlversuche je Adresse: vom selben Anschluss höchstens zehn, insgesamt höchstens zwanzig pro Stunde.
-	// Wer von einem Anschluss aus rät, sperrt damit nur sich selbst.
+	// Fehlversuche ohne Bindung ans Gerät (kein Cookie): je Adresse vom selben Anschluss höchstens zehn, über alle
+	// Anschlüsse zusammen höchstens zwanzig pro Stunde. Die Gesamtgrenze ist die eigentliche Sperre – ein /48 IPv6
+	// bringt sonst zehntausende Anschlüsse mit. Gebundene Codes zählen ihre Versuche am Code (höchstens drei); fremde
+	// Fehlversuche ohne Cookie sperren deshalb nicht den, der den Code angefordert hat.
 	$failKey = 'auth_fail_' . substr(sha1($email), 0, 12);
-	if (rate_full($failKey, 10) || rate_full($failKey . '_alle', 20, 3600, false)) respond(['error' => 'too_many_tries'], 429);
+	if (!$gebunden && (rate_full($failKey, 10) || rate_full($failKey . '_alle', 20, 3600, false))) respond(['error' => 'too_many_tries'], 429);
 
 	if ($gebunden) {
 		// Erst zählen, dann vergleichen – in einem Schritt: Parallele Anfragen bekämen sonst alle den Stand „0 Versuche“.
@@ -559,8 +600,10 @@ function action_code(): void
 	}
 
 	if (!hash_equals((string) $token['code_hash'], secret_hash((string) $code))) {
-		rate_ok($failKey, PHP_INT_MAX);
-		rate_ok($failKey . '_alle', PHP_INT_MAX, 3600, false);
+		if (!$gebunden) {
+			rate_ok($failKey, PHP_INT_MAX);
+			rate_ok($failKey . '_alle', PHP_INT_MAX, 3600, false);
+		}
 		respond(['error' => 'bad_code'], 422);
 	}
 	if (!attach_allowed($pdo, $token)) respond(['error' => 'bad_code'], 422);
@@ -590,9 +633,7 @@ function action_me(): void
 		respond(['signedIn' => false]);
 	}
 
-	// Wer die App benutzt, soll nicht mitten im Jahr hinausfliegen.
-	touch_session($pdo, $session);
-
+	// Aktivität und Verlängerung erledigt current_session() bei jeder Anfrage.
 	respond([
 		'signedIn' => true,
 		'email' => $session['email'],
@@ -601,7 +642,16 @@ function action_me(): void
 
 function action_logout(): void
 {
-	end_session(db());
+	$pdo = db();
+	$body = json_body();
+	$session = current_session($pdo);
+	// Die Kennung dieses Geräts für Mitteilungen: Auch wenn sie unter einer anderen Sitzung registriert wurde (ältere
+	// App), soll ein abgemeldetes Telefon nichts mehr aus dem Rudel anzeigen (SRV-12).
+	$token = str_in($body, 'token');
+	if ($session !== null && preg_match('/^[0-9a-f]{32,400}$/', $token)) {
+		$pdo->prepare('DELETE FROM push_devices WHERE token = ? AND account_id = ?')->execute([$token, (int) $session['account_id']]);
+	}
+	end_session($pdo, ($body['everywhere'] ?? false) === true);
 	respond(['ok' => true, 'signedIn' => false]);
 }
 
@@ -620,8 +670,22 @@ function action_delete(): void
 	if ($session === null) respond(['error' => 'not_signed_in'], 401);
 
 	$accountId = (int) $session['account_id'];
+	$transfer = json_body()['transfer'] ?? [];
+	if (!is_array($transfer)) respond(['error' => 'bad_request'], 422);
 	$pdo->beginTransaction();
 	try {
+		// Übertragen: Wer als letzte Besitzer:in geht, kann vorher ein Mitglied zur Besitzer:in machen. Automatisch befördert
+		// wird niemand; ohne Übertragung bleibt das Rudel ohne Besitzer:in (SRV-06, L05).
+		foreach ($transfer as $pack => $to) {
+			if (!is_owner($pdo, (int) $pack, $accountId)) continue;
+			$r = leave_pack($pdo, $accountId, (int) $pack, (int) $to);
+			if (isset($r['error'])) { $pdo->rollBack(); respond(['error' => 'not_a_member', 'pack' => (int) $pack], 403); }
+		}
+		// Was dieses Konto im Rudel geschrieben hat, bleibt, steht aber als „gelöschtes Konto“ da – nicht als niemand
+		// (die Apps lasen „ohne Autor“ als „ich“ und rechneten fremde Runden in die eigene Abrechnung, L25).
+		$pdo->prepare('UPDATE pack_records SET by_gone = 1 WHERE changed_by = ?')->execute([$accountId]);
+		// Support-Anfragen behalten ihren Inhalt, aber nicht die Adresse (SRV-34).
+		$pdo->prepare("UPDATE support_requests SET email = '' WHERE account_id = ?")->execute([$accountId]);
 		// Rudel, in denen niemand sonst ist, verschwinden mit allem, was daran hängt (Datensätze,
 		// Notfallpass, Freundschaften). Rudel mit weiteren Mitgliedern bleiben – die gemeinsamen
 		// Daten gehören auch ihnen.
@@ -646,7 +710,10 @@ function action_delete(): void
 		throw $e;
 	}
 
-	foreach ($files ?? [] as $f) @unlink(data_dir() . '/fotos/' . basename((string) $f));
+	foreach ($files ?? [] as $f) {
+		@unlink(data_dir() . '/fotos/' . basename((string) $f));
+		@unlink(data_dir() . '/fotos/' . basename((string) $f) . '.klein.webp');
+	}
 	end_session($pdo);
 	respond(['ok' => true, 'signedIn' => false]);
 }
@@ -660,7 +727,7 @@ function is_local_request(): bool
 
 /**
  * Adresse der App. Konfiguriert schlägt geraten – hinter einem Proxy ist der
- * Kopf der Anfrage nicht immer die Adresse, unter der Besucher ankommen.
+ * Kopf der Anfrage nicht immer die Adresse, unter der Besucher:innen ankommen.
  */
 function app_url(): string
 {
@@ -673,19 +740,16 @@ function app_url(): string
 	return (is_https() ? 'https://' : 'http://') . (string) $_SERVER['HTTP_HOST'];
 }
 
-/**
- * Zurück in die App, mit einem Vermerk für die Oberfläche.
- *
- * Der Vermerk steht vor der Raute, nicht dahinter: Hinter der Raute liest ihn
- * der Router der App als Teil des Ansichtsnamens und findet die Seite nicht.
- */
+/** Weiter auf die Bestätigungsseite im Browser, mit einem Vermerk, was dort zu tun ist. */
 function redirect_to_app(string $status, array $extra = []): void
 {
 	// Zusätzliche Angaben gehören als eigene Parameter in die Adresse. Sie an
 	// den Status zu hängen hiesse, das Trennzeichen mitzukodieren – der Client
 	// bekäme einen Wert, der aussieht wie zwei.
+	// Auf die Bestätigungsseite, alles hinter dem „#“: Das Geheimnis landet so nicht noch einmal in Zugriffsprotokollen
+	// oder als Teil einer Adresse im Verlauf; die Startseite ist nur noch Werbeseite und bestätigte nichts (SRV-32).
 	$query = ['anmeldung' => $status] + $extra;
-	header('Location: ' . app_url() . '/?' . http_build_query($query) . '#daten');
+	header('Location: ' . app_url() . '/anmelden.php#' . http_build_query($query));
 	http_response_code(302);
 	exit;
 }

@@ -98,6 +98,7 @@ struct ServiceTests {
         #expect(ServiceFilter.list(nearby: nearby, kind: nil, query: "tierarzt").map(\.id) == ["node/1", "node/3"])
         #expect(ServiceFilter.list(nearby: nearby, kind: nil, query: "taborstr").map(\.id) == ["node/2"])
         // Die Mehrzahl des Chips findet auch.
+        #expect(ServiceFilter.list(nearby: nearby, kind: nil, query: "Tierärzt:innen").map(\.id) == ["node/1", "node/3"])
         #expect(ServiceFilter.list(nearby: nearby, kind: nil, query: "Tierärzte").map(\.id) == ["node/1", "node/3"])
         // Chip und Suchtext zusammen.
         #expect(ServiceFilter.list(nearby: nearby, kind: .shop, query: "prater").isEmpty)

@@ -52,6 +52,8 @@ fun rememberFoodScanner(onTerms: (List<String>) -> Unit, onMessage: (String) -> 
         scope.launch {
             // Über Pictures gelesen: auch HEIC und sehr große Fotos, aufrecht gedreht.
             val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Pictures.load(context, uri) }
+            // Das Original der Kamera bleibt nicht im Cache.
+            if (uri == pending) { runCatching { context.contentResolver.delete(uri, null, null) }; pending = null }
             val image = bitmap?.let { runCatching { InputImage.fromBitmap(it, 0) }.getOrNull() }
                 ?: return@launch onMessage(L.t("Dieses Foto ließ sich nicht laden. Versuch es mit einem anderen."))
             val code = scanBarcode(image)
@@ -61,7 +63,9 @@ fun rememberFoodScanner(onTerms: (List<String>) -> Unit, onMessage: (String) -> 
             else onTerms(terms)
         }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) pending?.let(handle) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) pending?.let(handle) else pending?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+    }
     val library = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(handle) }
     return {
         val dir = File(context.cacheDir, "fotos").apply { mkdirs() }
@@ -92,17 +96,16 @@ private suspend fun labels(image: InputImage): List<Pair<String, Float>> = suspe
 @Composable
 fun ProductSheet(result: ScannedProduct.Result, onDismiss: () -> Unit) {
     val p = LocalPalette.current
-    AlertDialog(onDismissRequest = onDismiss, containerColor = p.paper,
-        confirmButton = { TextButton(onDismiss) { Text(L.t("Fertig"), color = p.accent, fontWeight = FontWeight.SemiBold) } },
+    AppDialog(onDismissRequest = onDismiss,
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (result) {
                     ScannedProduct.Result.NotFound -> Text(L.t("Dieses Produkt ist bei Open Food Facts nicht verzeichnet. Schau auf die Zutatenliste: Xylit, Schokolade, Rosinen, Zwiebeln und Knoblauch sind für Hunde gefährlich."), color = p.ink)
                     ScannedProduct.Result.Offline -> Text(L.t("Gerade keine Verbindung. Ohne Internet lassen sich Strichcodes nicht nachschlagen."), color = p.ink)
                     is ScannedProduct.Result.Found -> ProductAnswer(result.product)
                 }
             }
-        })
+        }) { DialogConfirm(L.t("Fertig"), onClick = onDismiss) }
 }
 
 @Composable

@@ -24,7 +24,9 @@ if ($apiKey === '') {
 }
 
 // Jede Anfrage kostet Geld – ohne Limit könnte das Kontingent leergeräumt werden.
-if (!rate_ok('vision', (int) cfg('VISION_RATE_LIMIT', 40))) {
+// Je Anschluss allein reicht nicht – mit vielen Adressen ließe es sich vervielfachen. Deshalb zusätzlich eine Grenze über
+// alle zusammen je Tag (VISION_DAY_LIMIT, SRV-23). Die App verkraftet ein 429: Dann sucht man von Hand.
+if (!rate_ok('vision', (int) cfg('VISION_RATE_LIMIT', 40)) || !rate_ok('vision_alle', (int) cfg('VISION_DAY_LIMIT', 2000), 86400, false)) {
 	respond(['error' => 'rate_limited'], 429);
 }
 

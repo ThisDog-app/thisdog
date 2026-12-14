@@ -18,7 +18,7 @@ struct Service: Decodable, Identifiable, Hashable, Sendable {
     var website: String? = nil
     /// Öffnungszeiten roh aus OpenStreetMap („Mo-Fr 08:00-18:00; Sa 09:00-12:00“).
     var hours: String? = nil
-    /// Nur bei Tierärzten mit Notdienst.
+    /// Nur bei Tierarztpraxen mit Notdienst.
     var emergency = false
 
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
@@ -130,8 +130,8 @@ enum ServiceKind: String, CaseIterable, Identifiable, Sendable {
     /// Der Chip, in Mehrzahl.
     var title: String {
         switch self {
-        case .vet: String(localized: "Tierärzte")
-        case .groomer: String(localized: "Hundefriseure")
+        case .vet: String(localized: "Tierärzt:innen")
+        case .groomer: String(localized: "Hundefriseur:innen")
         case .shop: String(localized: "Tierbedarf")
         case .school: String(localized: "Hundeschulen")
         case .shelter: String(localized: "Tierheime")
@@ -168,7 +168,9 @@ enum ServiceFilter {
     static func matches(_ s: Service, query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
-        let fields = [s.name, s.label, s.street ?? "", s.serviceKind?.title ?? ""]
+        let kind = s.serviceKind?.title ?? ""
+        // Gegenderte Art („Tierärzt:innen“) zusätzlich in der gewohnten Mehrzahl („Tierärzte“) suchbar.
+        let fields = [s.name, s.label, s.street ?? "", kind, kind.replacingOccurrences(of: ":innen", with: "e")]
         return fields.contains { $0.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 

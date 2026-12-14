@@ -24,7 +24,9 @@ names = []
 for svg in sorted(glob.glob(os.path.join(ROOT, "ios/ThisDog/Assets.xcassets/icon-*.imageset/*.svg"))):
     text = open(svg, encoding="utf-8").read()
     name = re.search(r"icon-([^/]+)\.imageset", svg).group(1)
-    assert 'viewBox="0 0 24 24"' in text and 'stroke-width="1.7"' in text and 'fill="none"' in text, svg
+    assert 'viewBox="0 0 24 24"' in text and 'fill="none"' in text, svg
+    # Strichstärke wie im SVG (meist 1.7; „senden“ ist mit 1.9 etwas kräftiger).
+    width = re.search(r'stroke-width="([0-9.]+)"', text).group(1)
     unknown = set(re.findall(r"<([a-z]+)", text)) - {"svg", "path", "circle"}
     assert not unknown, (svg, unknown)
     shapes = []
@@ -33,7 +35,7 @@ for svg in sorted(glob.glob(os.path.join(ROOT, "ios/ThisDog/Assets.xcassets/icon
         shapes.append(attrs["d"] if m.group(1) == "path" else circle(float(attrs["cx"]), float(attrs["cy"]), float(attrs["r"])))
     paths = "".join(
         f'    <path android:pathData={quoteattr(d)} android:fillColor="#00000000" android:strokeColor="#FF000000" '
-        f'android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeLineJoin="round" />\n' for d in shapes)
+        f'android:strokeWidth="{width}" android:strokeLineCap="round" android:strokeLineJoin="round" />\n' for d in shapes)
     res = "icon_" + name.replace("-", "_")
     with open(os.path.join(OUT, res + ".xml"), "w", encoding="utf-8") as f:
         f.write(HEAD % f"icon-{name}.svg")

@@ -126,7 +126,7 @@ struct TipsScreen: View {
         Button { withAnimation(.snappy) { action() } } label: {
             Text(label).font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .foregroundStyle(selected ? Palette.accent : Palette.ink)
+                .foregroundStyle(selected ? Palette.accentText : Palette.ink)
                 .background(selected ? Palette.soft : Palette.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(selected ? Palette.accent.opacity(0.4) : Palette.line))
         }

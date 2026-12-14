@@ -36,9 +36,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.thisdog.data.DogStore
 import app.thisdog.data.Graph
 import app.thisdog.model.*
 
@@ -54,19 +57,27 @@ fun kindColor(k: EntryKind, p: Palette) = when (k) {
 @Composable
 fun CalendarScreen(wide: Boolean) {
     var settings by remember { mutableStateOf(false) }
-    val store = Graph.store
+    val dogs = Graph.dogs
     val p = LocalPalette.current
     val quer = isQuer()
     var selected by remember { mutableStateOf(Day.today()) }
     /** Der obere der gezeigten Monate. Breit und hochkant ist Platz für zwei. */
     var month by remember { mutableStateOf(Day.today().firstOfMonth) }
     var twoMonths by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<DogEvent?>(null) }
+    /**
+     * Der Termin, der gerade bearbeitet wird, mit dem Hund, zu dem er gehört, und dem angetippten Vorkommen (Tag) – an
+     * ihm hängen „Wer übernimmt?“ und die Kommentare. Neue Termine haben keins.
+     */
+    var editing by remember { mutableStateOf<Triple<DogStore, DogEvent, Day?>?>(null) }
+    // Feste Einträge (Zecken-Saison, Silvester …) öffnen ihren Ratgeber-Artikel, wie in der Web-App.
+    var tipOpen by remember { mutableStateOf<Tip?>(null) }
+    val openTip: (CalendarEntry) -> Unit = { e -> tipFor(e)?.let { tipOpen = it } }
     // Wo die Leine den Monat verlässt und wo die Zeitleine beginnt, beide im Fenster gemessen (Pixel).
     var leashExit by remember { mutableStateOf(0f) }
     var leashTop by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
-    val entries = CalendarBuilder.all(store.events, Graph.content.seasonal) + CalendarBuilder.dogEntries(store.profile, store.dues)
+    // Alle Hunde; mit mehreren trägt jeder Eintrag seinen Hund.
+    val entries = dogs.entries(Graph.content.seasonal)
     val select = { d: Day ->
         val lastShown = if (twoMonths) month.addingMonths(1) else month
         if (d.firstOfMonth < month || d.firstOfMonth > lastShown) month = d.firstOfMonth
@@ -78,10 +89,10 @@ fun CalendarScreen(wide: Boolean) {
         selected = if (target == Day.today().firstOfMonth) Day.today() else target
     }
 
-    val header: @Composable (Float) -> Unit = { size -> CalendarHeader(NextUp.pick(entries), size, { select(it.start) }, { settings = true }) { editing = DogEvent(title = "", start = selected.iso) } }
+    val header: @Composable (Float) -> Unit = { size -> CalendarHeader(NextUp.pick(entries), size, { select(it.start) }, { settings = true }) { editing = Triple(dogs.active, DogEvent(title = "", start = selected.iso), null) } }
     val leash: @Composable (LeashEntry) -> Unit = { entry ->
-        TimeLeash(selected, entries.filter { !it.isPeriod }, entry, onSelect = { e -> e.eventID?.let { store.event(it) }?.let { editing = it } },
-            onAdd = { editing = DogEvent(title = "", start = it.iso) })
+        TimeLeash(selected, entries.filter { !it.isPeriod }, entry, onSelect = { e -> dogs.event(e)?.let { (s, ev) -> editing = Triple(s, ev, e.occurrenceDay) } ?: openTip(e) },
+            onAdd = { editing = Triple(dogs.active, DogEvent(title = "", start = it.iso), null) })
     }
     val sideLeash: @Composable (Float) -> Unit = { margin ->
         Box(Modifier.onGloballyPositioned { leashTop = it.positionInWindow().y }) { leash(LeashEntry.Side(margin, with(density) { (leashExit - leashTop).toDp().value })) }
@@ -90,7 +101,7 @@ fun CalendarScreen(wide: Boolean) {
     when {
         quer -> Row(Modifier.fillMaxSize().background(p.paper)) {
             Column(Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
-                MonthPane(month, selected, select, shift, entries, roomy = false, dense = true, margin = 12f, exit = MonthExit.Side(12f)) { leashExit = it }
+                MonthPane(month, selected, select, shift, entries, roomy = false, dense = true, margin = 12f, exit = MonthExit.Side(12f), onTip = openTip) { leashExit = it }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 header(36f); sideLeash(12f)
@@ -103,8 +114,8 @@ fun CalendarScreen(wide: Boolean) {
             LaunchedEffect(maxHeight) { twoMonths = maxHeight > 1000.dp }
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(share).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(40.dp)) {
-                    MonthPane(month, selected, select, shift, entries, roomy = true, dense = false, margin = 24f, exit = MonthExit.Side(24f)) { leashExit = it }
-                    if (twoMonths) SecondMonth(month.addingMonths(1), selected, select, entries) { leashExit = it }
+                    MonthPane(month, selected, select, shift, entries, roomy = true, dense = false, margin = 24f, exit = MonthExit.Side(24f), onTip = openTip) { leashExit = it }
+                    if (twoMonths) SecondMonth(month.addingMonths(1), selected, select, entries, onTip = openTip) { leashExit = it }
                 }
                 Column(Modifier.weight(1f - share).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 24.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     header(52f); sideLeash(24f)
@@ -114,15 +125,38 @@ fun CalendarScreen(wide: Boolean) {
         // Ohne Abstand: Die Leine läuft aus dem Monat direkt in die Zeitleine.
         else -> Column(Modifier.fillMaxSize().background(p.paper).statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
             Box(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) { header(44f) }
-            MonthPane(month, selected, select, shift, entries, roomy = false, dense = false, margin = 16f, exit = MonthExit.Bottom(LEASH_X)) {}
+            MonthPane(month, selected, select, shift, entries, roomy = false, dense = false, margin = 16f, exit = MonthExit.Bottom(LEASH_X), onTip = openTip) {}
             Box(Modifier.padding(horizontal = 16.dp)) { leash(LeashEntry.Top) }
         }
     }
     if (settings) CalendarSettings { settings = false }
-    editing?.let { ev -> EventEditor(ev, isNew = store.event(ev.id) == null, onDismiss = { editing = null }) }
+    // Die Termine können nach dem Start noch nachkommen: erst öffnen (und vergessen), wenn es den Termin gibt.
+    LaunchedEffect(entries.size) {
+        val t = CalendarDemo.termin
+        if (t.isNotEmpty()) entries.filter { it.start >= selected && it.title.startsWith(t) }.let { it.getOrNull(1) ?: it.firstOrNull() }
+            ?.let { e -> dogs.event(e)?.let { (s, ev) -> CalendarDemo.termin = ""; editing = Triple(s, ev, e.occurrenceDay) } }
+    }
+    // Mitteilung zu einem Termin angetippt: sein Tag und der Termin selbst. Ist er eben erst im Rudel eingetragen worden,
+    // kommt er mit dem Abgleich – so lange wird kurz gewartet. Gibt es ihn nicht (mehr), bleibt der Kalender offen.
+    val zeige = ZielAblage.zeige
+    LaunchedEffect(zeige) {
+        val t = zeige as? Ziel.Zeige.Termin ?: return@LaunchedEffect
+        ZielAblage.zeige = null
+        repeat(20) {
+            val e = dogs.entry(t.id, day = t.tag, seasonal = Graph.content.seasonal)
+            val found = e?.let { dogs.event(it) }
+            if (e != null && found != null) { select(e.start); editing = Triple(found.first, found.second, e.occurrenceDay); return@LaunchedEffect }
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    tipOpen?.let { t -> TipSheet(t) { tipOpen = null } }
+    editing?.let { (s, ev, day) -> EventEditor(ev, s, isNew = s.event(ev.id) == null, day = day, onDismiss = { editing = null }) }
 }
 
 private const val LEASH_X = 54f
+
+/** Nur Entwicklerfassung, für Bildschirmfotos: `termin` öffnet das zweite Vorkommen ab heute mit diesem Titelanfang (bei Serien gibt es dann „alle folgenden“), `serienfrage` („aendern“/„loeschen“) dazu die Rückfrage. */
+object CalendarDemo { var termin = ""; var serienfrage = "" }
 
 /**
  * Was als Nächstes ansteht: die wichtigste Antwort der Seite, darum auch der größte Text.
@@ -135,9 +169,10 @@ private fun CalendarHeader(next: CalendarEntry?, size: Float, onPick: (CalendarE
         if (next != null) NextUpView(next, size, 96.dp, Modifier.clickable { onPick(next) })
         else Text(L.t("Gerade steht nichts an."), fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = (size * .56f).sp, color = p.ink2, modifier = Modifier.padding(end = 96.dp).heightIn(min = 46.dp))
         Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RoundButton(Sym.BELL, L.t("Erinnerungen und Kalender"), 40.dp, p.ink3, onBell)
-            Box(Modifier.size(46.dp).clip(CircleShape).background(p.accent).clickable(onClick = onAdd).semantics { contentDescription = L.t("Neuer Termin") }, contentAlignment = Alignment.Center) {
-                LineIcon(Sym.ADD, Color.White, 24.dp)
+            SymbolButton(Sym.BELL, L.t("Erinnerungen und Kalender"), outlined = false, onClick = onBell)
+            // Stufe 1 als Symbol: Neues anlegen ist die eine laute Aktion dieser Seite.
+            Box(Modifier.size(48.dp).clip(CircleShape).background(p.accent).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAdd).semantics { contentDescription = L.t("Neuer Termin") }, contentAlignment = Alignment.Center) {
+                LineIcon(Sym.ADD, p.onAccent, 24.dp)
             }
         }
     }
@@ -150,35 +185,56 @@ private fun NextUpView(e: CalendarEntry, size: Float, reserved: androidx.compose
     val line = NextUp.remaining(e)
     val date = dateLine(e)
     Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$line, ${e.plainTitle}, $date" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FitText(line, androidx.compose.ui.text.TextStyle(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = size.sp, color = p.accent), Modifier.padding(end = reserved), (size * .7f).sp)
-        Text(e.plainTitle, fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = (size * .56f).sp, lineHeight = (size * .68f).sp, color = p.ink, maxLines = 2)
+        FitText(line, androidx.compose.ui.text.TextStyle(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = size.sp, color = p.accentText), Modifier.padding(end = reserved), (size * .7f).sp)
+        // Das Symbol steht in der Größe der Titelzeile davor (nicht unter 20, sonst wird der Strich zu dünn).
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EventSymbol.of(e)?.let { LineIcon(it, p.accent, (size * .56f).coerceAtLeast(20f).dp) }
+            Text(e.plainTitle, fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = (size * .56f).sp, lineHeight = (size * .68f).sp, color = p.ink, maxLines = 2)
+        }
         Text(date, fontSize = 15.sp, color = p.ink2)
     }
 }
 
 /** Wann der Termin ist: Wochentag, Datum und, wenn es welche gibt, die Uhrzeiten bis zum Ende. */
-private fun dateLine(e: CalendarEntry): String = e.whenText
+/** Mit mehreren Hunden steht der Hund vor dem Datum: „Stella · Mi 12. Nov., 10:00 Uhr“. */
+private fun dateLine(e: CalendarEntry): String = if (e.dogName.isEmpty()) e.whenText else "${e.dogName} · ${e.whenText}"
 
 private sealed interface MonthExit { data class Bottom(val x: Float) : MonthExit; data class Side(val margin: Float) : MonthExit }
 sealed interface LeashEntry { object Top : LeashEntry; data class Side(val margin: Float, val y: Float) : LeashEntry }
 
 /** Ein Zeitraum über dem Monat, etwa die Zecken-Saison. */
 @Composable
-private fun Periods(month: Day, entries: List<CalendarEntry>) {
+private fun Periods(month: Day, entries: List<CalendarEntry>, onTip: (CalendarEntry) -> Unit = {}) {
     val p = LocalPalette.current
     val today = Day.today()
     val last = Day(month.year, month.month, Day.daysIn(month.year, month.month))
     entries.filter { it.isPeriod && it.end >= month && it.start <= last }.forEach { e ->
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        // Gibt es einen Ratgeber-Artikel dazu, öffnet Antippen ihn.
+        val hasTip = tipFor(e) != null
+        Row(Modifier.clickable(enabled = hasTip, onClickLabel = L.t("Öffnet den Ratgeber")) { onTip(e) },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(kindColor(e.kind, p)))
             Text(e.plainTitle, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink2)
             Text(if (e.covers(today)) L.t("bis %1\$s", e.end.shortText) else L.t("%1\$s bis %2\$s", e.start.shortText, e.end.shortText), fontSize = 13.sp, color = p.ink3)
+            if (hasTip) LineIcon(Sym.RIGHT, p.ink3, 12.dp)
         }
     }
 }
 
+/** Der Ratgeber-Artikel eines festen Eintrags („tipSlug“ in public_events.json), wenn es ihn gibt. */
+private fun tipFor(e: CalendarEntry): Tip? = e.tipSlug.takeIf { it.isNotEmpty() }?.let { slug -> Graph.content.tips.firstOrNull { it.slug == slug } }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MonthPane(month: Day, selected: Day, onSelect: (Day) -> Unit, onShift: (Int) -> Unit, entries: List<CalendarEntry>, roomy: Boolean, dense: Boolean, margin: Float, exit: MonthExit, onExit: (Float) -> Unit) {
+private fun TipSheet(t: Tip, onDismiss: () -> Unit) {
+    val p = LocalPalette.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) { TipDetail(t, false) }
+    }
+}
+
+@Composable
+private fun MonthPane(month: Day, selected: Day, onSelect: (Day) -> Unit, onShift: (Int) -> Unit, entries: List<CalendarEntry>, roomy: Boolean, dense: Boolean, margin: Float, exit: MonthExit, onTip: (CalendarEntry) -> Unit = {}, onExit: (Float) -> Unit) {
     val p = LocalPalette.current
     val today = Day.today()
     Column(Modifier.padding(horizontal = margin.dp), verticalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 16.dp)) {
@@ -191,26 +247,26 @@ private fun MonthPane(month: Day, selected: Day, onSelect: (Day) -> Unit, onShif
                 pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Normal, color = p.ink3)); append(" ${month.year}"); pop()
             }, Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = big, color = p.ink), maxLines = 1, softWrap = false,
                 autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(small, big, 1.sp))
-            if (month != today.firstOfMonth) Text(L.t("Heute"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(p.soft).clickable { onSelect(today) }.padding(horizontal = 12.dp, vertical = 5.dp))
+            if (month != today.firstOfMonth) Text(L.t("Heute"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accentText,
+                modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(50)).background(p.soft).clickable { onSelect(today) }.padding(horizontal = 12.dp, vertical = 5.dp))
             RoundButton(Sym.LEFT, L.t("Vorheriger Monat"), 36.dp, p.ink2) { onShift(-1) }
             RoundButton(Sym.RIGHT, L.t("Nächster Monat"), 36.dp, p.ink2) { onShift(1) }
         }
-        Periods(month, entries)
+        Periods(month, entries, onTip)
         AnimatedContent(month, label = L.t("Monat")) { m -> MonthGrid(m, selected, onSelect, onShift, entries, roomy, dense, exit, onExit) }
     }
 }
 
 /** Der Monat darunter: nur Name und Raster, geblättert wird oben. */
 @Composable
-private fun SecondMonth(month: Day, selected: Day, onSelect: (Day) -> Unit, entries: List<CalendarEntry>, onExit: (Float) -> Unit) {
+private fun SecondMonth(month: Day, selected: Day, onSelect: (Day) -> Unit, entries: List<CalendarEntry>, onTip: (CalendarEntry) -> Unit = {}, onExit: (Float) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(Day.MONTH[month.month - 1], fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 28.sp, color = p.ink, maxLines = 1)
             Text("${month.year}", fontFamily = Display, fontSize = 28.sp, color = p.ink3)
         }
-        Periods(month, entries)
+        Periods(month, entries, onTip)
         MonthGrid(month, selected, onSelect, {}, entries, true, false, MonthExit.Side(24f), onExit)
     }
 }
@@ -288,12 +344,16 @@ private fun MonthGrid(month: Day, selected: Day, onSelect: (Day) -> Unit, onShif
                             val inMonth = d in month..last
                             val isToday = d == today && inMonth; val isSel = d == selected && inMonth
                             Box(Modifier.weight(1f).height(cellH.dp), contentAlignment = Alignment.TopCenter) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onSelect(d) }.semantics { contentDescription = "${d.day}. ${Day.MONTH[d.month - 1]}${if (isToday) ", heute" else ""}" }) {
+                                // Für TalkBack eine Ansage je Tag: Datum, heute, wie viele Termine – die Ziffer nicht noch einmal einzeln.
+                                val count = if (inMonth) dots[d].orEmpty().size else 0
+                                val said = "${d.day}. ${Day.MONTH[d.month - 1]}" + (if (isToday) ", " + L.t("heute") else "") +
+                                    (if (count == 1) ", " + L.t("1 Termin") else if (count > 1) ", " + L.t("%1\$s Termine", count) else "")
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onSelect(d) }.clearAndSetSemantics { contentDescription = said; if (isSel) this.selected = true }) {
                                     val fill = when { isSel && isToday -> p.accent; isSel -> p.ink; else -> Color.Transparent }
                                     // Die Leine läuft hinter der Zahl vorbei, nicht durch sie hindurch; zwischen den Zahlen bleibt sie sichtbar.
-                                    Box(Modifier.size(disc.dp).clip(CircleShape).background(fill).drawBehind { if (!isSel && d !in bands) drawCircle(p.paper, size.minDimension / 2 - 4.dp.toPx()) }, contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(disc.dp).clip(CircleShape).background(fill).drawBehind { if (!isSel && d !in bands) drawCircle(p.paper, size.minDimension / 2 - 1.dp.toPx()) }, contentAlignment = Alignment.Center) {
                                         Text("${d.day}", fontFamily = Display, fontSize = if (dense) 15.sp else if (roomy) 18.sp else 17.sp, fontWeight = if (isToday || isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = when { isSel && isToday -> Color.White; isSel -> p.paper; isToday -> p.accent; !inMonth -> p.ink3.copy(alpha = .55f); d < today -> p.ink3; else -> p.ink })
+                                            color = when { isSel && isToday -> p.onAccent; isSel -> p.paper; isToday -> p.accentText; !inMonth -> p.ink3.copy(alpha = .55f); d < today -> p.ink3; else -> p.ink })
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.height(8.dp).padding(top = 3.dp)) {
                                         if (inMonth) dots[d].orEmpty().take(3).forEach { k -> Box(Modifier.size(5.dp).clip(CircleShape).background(kindColor(k, p))) }
@@ -312,7 +372,9 @@ private fun MonthGrid(month: Day, selected: Day, onSelect: (Day) -> Unit, onShif
 @Composable
 fun TimeLeash(start: Day, entries: List<CalendarEntry>, entry: LeashEntry, onSelect: (CalendarEntry) -> Unit, onAdd: (Day) -> Unit) {
     val p = LocalPalette.current
-    val dateH = 20f; val rowH = 46f; val lead = 22f; val textX = 84f
+    // Die Zeilen wachsen mit der Schriftgröße: Bei 1,6 überdeckten sonst Titel das Datum und Untertitel wurden abgeschnitten.
+    val grow = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val dateH = 20f * grow; val rowH = 46f * grow; val lead = 22f; val textX = 84f
     val layout = remember(start, entries) { LeashLayout(start, entries, 13f, dateH, rowH, 18f) }
     val today = Day.today()
     val drawn = remember { Animatable(1f) }
@@ -363,12 +425,23 @@ fun TimeLeash(start: Day, entries: List<CalendarEntry>, entry: LeashEntry, onSel
             Column(Modifier.padding(start = textX.dp).offset(y = (lead + n.y).dp).fillMaxWidth()) {
                 Text(dateLabel(n.day, today), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink3, modifier = Modifier.height(dateH.dp))
                 if (n.entries.isEmpty()) Row(Modifier.height(rowH.dp).clickable { onAdd(n.day) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineIcon(Sym.ADD, p.accent, 20.dp); Text(L.t("Termin anlegen"), fontSize = 16.sp, color = p.accent)
+                    LineIcon(Sym.ADD, p.accent, 20.dp); Text(L.t("Termin anlegen"), fontSize = 16.sp, color = p.accentText)
                 }
                 n.entries.forEach { e ->
-                    Column(Modifier.height(rowH.dp).fillMaxWidth().clickable(enabled = e.isEditable) { onSelect(e) }, verticalArrangement = Arrangement.Center) {
-                        Text(e.plainTitle, fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 17.sp, color = if (e.isEditable) p.ink else p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val m = meta(e); if (m.isNotEmpty()) Text(m, fontSize = 13.sp, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val talk = entryTalk(e)
+                    Row(Modifier.height(rowH.dp).fillMaxWidth().clickable(enabled = e.isEditable || e.tipSlug.isNotEmpty()) { onSelect(e) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Symbol und Text rücken enger zusammen (6 statt 8), damit dem Titel möglichst wenig Breite fehlt.
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Gedämpft wie der Titel, wenn sich der Eintrag nicht öffnen lässt (Geburtstag, Fälligkeit).
+                            EventSymbol.of(e)?.let { LineIcon(it, if (e.isEditable) p.accent else p.accent.copy(alpha = .55f), 20.dp) }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                // Lieber etwas kleiner (bis 85 %) als abgeschnitten: Das Symbol nimmt dem Titel Platz.
+                                FitText(e.plainTitle, androidx.compose.ui.text.TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 17.sp, color = if (e.isEditable) p.ink else p.ink2), minSize = 14.5.sp)
+                                val m = (listOf(meta(e)) + listOfNotNull(talk?.takeText)).filter(String::isNotEmpty).joinToString(", ")
+                                if (m.isNotEmpty()) Text(m, fontSize = 13.sp, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        talk?.let { TalkBadges(it) }
                     }
                 }
             }
@@ -381,48 +454,152 @@ private fun dateLabel(d: Day, today: Day) = when (today.daysUntil(d)) {
 }
 
 private fun meta(e: CalendarEntry): String {
+    // Mit mehreren Hunden zuerst, zu welchem Hund der Eintrag gehört.
     val parts = mutableListOf<String>()
+    if (e.dogName.isNotEmpty()) parts += e.dogName
     e.timeText?.let { parts += it }
     e.untilText?.let { parts += it }
     e.repetition?.let { parts += it.label.replaceFirstChar { c -> c.lowercase() } }
-    if (parts.isEmpty() && !e.isEditable) parts += e.kind.label
+    if (parts.size == (if (e.dogName.isEmpty()) 0 else 1) && !e.isEditable) parts += e.kind.label
     return parts.joinToString(", ")
 }
 
-/** Termin anlegen oder bearbeiten – Titel, Beginn und Ende (ganztägig oder mit Uhrzeit), Wiederholung, Notiz. */
+/**
+ * Termin anlegen oder bearbeiten – Titel, Beginn und Ende (ganztägig oder mit Uhrzeit), Wiederholung, Notiz.
+ * Der Termin gehört zu `store`; einen neuen kann man mit mehreren Hunden einem anderen geben.
+ * Bestehende Termine mit Vorkommen (`day`) zeigen dazu „Wer übernimmt?“ und die Kommentare – beides wirkt sofort,
+ * nicht erst mit „Sichern“, und ändert den Termin selbst nicht.
+ * Bei einer Serie zeigt der Editor das angetippte Vorkommen (`day`, Tag laut Regel) und fragt beim Sichern und Löschen,
+ * ob es nur dieses, dieses und alle folgenden oder alle Termine betrifft (wie EventEditor.swift).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EventEditor(event: DogEvent, isNew: Boolean, onDismiss: () -> Unit) {
+fun EventEditor(event: DogEvent, store: DogStore, isNew: Boolean, day: Day? = null, onDismiss: () -> Unit) {
     val p = LocalPalette.current
-    var e by remember { mutableStateOf(event) }
-    var timing by remember { mutableStateOf(EventTiming.of(event, isNew)) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val dogs = Graph.dogs
+    var target by remember { mutableStateOf(store) }
+    // Ein Vorkommen einer Serie: Der Editor zeigt es so, wie es gerade ist (einzeln geändert oder laut Regel).
+    val occurrence = day.takeIf { !isNew && event.rule != null && store.event(event.id) != null }
+    val base = remember { occurrence?.let { store.shown(event, it) } ?: event }
+    val isMoved = occurrence != null && base.isException
+    val hasEarlier = occurrence != null && event.startDay?.let { occurrence > it } == true
+    var e by remember { mutableStateOf(base) }
+    var timing by remember { mutableStateOf(EventTiming.of(base, isNew)) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var askScope by remember { mutableStateOf(false) }
+    // Ein angefangener Kommentar zum Vorkommen: gehört nicht zum Termin, geht aber genauso wenig verloren.
+    var comment by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val ask = CalendarDemo.serienfrage.also { CalendarDemo.serienfrage = "" }
+        if (ask.isNotEmpty()) kotlinx.coroutines.delay(1200)
+        when (ask) { "aendern" -> askScope = occurrence != null; "loeschen" -> confirmDelete = true }
+    }
+    val start = remember { EventTiming.of(base, isNew) }
+    val changed = e != base || timing != start || target !== store
+    // Regel oder Ende geändert: Das ergibt für ein einzelnes Vorkommen keinen Sinn.
+    val changesRule = e.repetition != base.repetition || e.repeatUntil != base.repeatUntil
+    val canSave = e.title.isNotBlank() && timing.isValid
+    val commentPending = !isNew && day != null && EventTalk.isPending(comment)
+    /** Schickt einen angefangenen Kommentar ab (wie „Senden“ daneben). */
+    fun sendComment() { if (commentPending && day != null && store.addComment(event.id, day, comment) != null) comment = "" }
+    val save = {
+        when {
+            occurrence == null -> { target.save(timing.applied(e)); onDismiss() }
+            isMoved -> { store.saveOccurrence(timing.applied(e), event, occurrence); onDismiss() }
+            changed -> { askScope = true }
+            else -> onDismiss()
+        }
+    }
+    // Termin geändert, Kommentar angefangen oder beides: Die Rückfrage sagt, was „Sichern“ dann tut. Wegwischen,
+    // Zurück, Tippen daneben und „Abbrechen“ fragen genauso wie eine Mitteilung.
+    val wache = EntwurfWache(changed || commentPending, EntwurfText.termin(changed, commentPending), sichern = {
+        if (changed && !canSave) false else { sendComment(); if (changed) save() else onDismiss(); true }
+    }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
+        // Mit Kommentaren wird der Editor lang: Er scrollt. „Sichern“ steht oben, immer sichtbar.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton(L.t("Abbrechen")) { wache.schliessen() }
+            Spacer(Modifier.weight(1f))
+            ConfirmButton(L.t("Sichern"), enabled = canSave) { sendComment(); save() }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(if (isNew) L.t("Neuer Termin") else L.t("Termin"), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 30.sp, color = p.ink)
-            OutlinedTextField(e.title, { e = e.copy(title = it) }, label = { Text(L.t("Titel")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(e.title, { e = e.copy(title = it) }, label = { Text(L.t("Titel")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences))
+            if (dogs.hasSeveral) {
+                if (isNew) Choice(L.t("Hund"), dogs.stores, target, { dogs.name(it) }) { target = it }
+                else {
+                    Text(L.t("Hund"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
+                    Text(dogs.name(store), color = p.ink)
+                }
+                Text(L.t("Der Termin gehört ins Rudel dieses Hundes; sehen können ihn nur die Menschen dort."), fontSize = 13.sp, color = p.ink3)
+            }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface).padding(horizontal = 14.dp, vertical = 6.dp)) {
                 // Ganztägig umschalten behält die Tage; die Uhrzeiten bleiben für den Rückweg erhalten.
-                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(L.t("Ganztägig"), Modifier.weight(1f), color = p.ink)
-                    Switch(timing.allDay, { timing = timing.copy(allDay = it) }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
-                }
+                SwitchRow(L.t("Ganztägig"), timing.allDay) { timing = timing.copy(allDay = it) }
                 TimingRow(L.t("Beginn"), timing.begin, !timing.allDay, false) { timing = timing.movingBegin(it) }
                 TimingRow(L.t("Ende"), timing.finish, !timing.allDay, !timing.isValid) { timing = timing.copy(finish = it) }
             }
-            if (!timing.isValid) Text(L.t("Das Ende liegt vor dem Beginn."), fontSize = 14.sp, color = p.health)
-            Text(L.t("Wiederholen"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                (listOf(null) + Repetition.entries).forEach { r ->
-                    val on = e.rule == r
-                    FilterChip(on, { e = e.copy(repetition = r?.key ?: "") }, label = { Text(r?.label ?: L.t("Nicht")) })
-                }
+            if (!timing.isValid) Text(L.t("Das Ende liegt vor dem Beginn."), fontSize = 14.sp, color = p.danger)
+            if (isMoved) Text(L.t("Dieser Termin wurde einzeln geändert. Änderungen gelten nur für ihn."), fontSize = 13.sp, color = p.ink3)
+            else Choice(L.t("Wiederholung"), listOf(null) + Repetition.entries, e.rule, { it?.label ?: L.t("Keine") }) { r -> e = e.copy(repetition = r?.key ?: "") }
+            OutlinedTextField(e.notes, { e = e.copy(notes = it.take(NOTE_LIMIT)) }, label = { Text(L.t("Details")) }, modifier = Modifier.fillMaxWidth(), minLines = 2,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                supportingText = if (e.notes.length > NOTE_LIMIT - 500) { { Text(L.t("Noch %1\$s Zeichen", NOTE_LIMIT - e.notes.length)) } } else null)
+            // Die Serie, wie sie gespeichert ist – nicht wie sie gerade bearbeitet wird: Daran hängen die Datensätze.
+            if (!isNew && day != null) {
+                TakeSection(store, event.id, day, event.rule != null)
+                CommentsSection(store, event.id, day, event.rule != null, comment) { comment = it }
             }
-            OutlinedTextField(e.notes, { e = e.copy(notes = it) }, label = { Text(L.t("Notiz")) }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!isNew) TextButton({ Graph.store.deleteEvent(e.id); onDismiss() }) { Text(L.t("Löschen"), color = p.health) }
-                Spacer(Modifier.weight(1f))
-                Button({ Graph.store.save(timing.applied(e)); onDismiss() }, enabled = e.title.isNotBlank() && timing.isValid) { Text(L.t("Sichern")) }
-            }
+            if (!isNew) TextLink(if (event.rule != null && occurrence == null) L.t("Serie löschen") else L.t("Termin löschen"), danger = true) { confirmDelete = true }
+        }
+    }
+    if (confirmDelete && occurrence != null) ScopeDialog(L.t("Termin in einer Serie löschen"), L.t("„%1\$s“ – welche Termine sollen für alle im Rudel verschwinden?", base.title),
+        listOfNotNull(L.t("Nur diesen Termin") to { store.cancelOccurrence(event, occurrence) },
+            if (hasEarlier) L.t("Diesen und alle folgenden") to { store.deleteFollowing(event, occurrence) } else null,
+            L.t("Ganze Serie") to { store.deleteSeries(event) }), danger = true, onDismiss = { confirmDelete = false }) { confirmDelete = false; onDismiss() }
+    else if (confirmDelete) ConfirmDialog(if (event.rule != null) L.t("Serie löschen?") else L.t("Termin löschen?"),
+        if (event.rule != null) L.t("Alle Termine dieser Serie verschwinden, mit Kommentaren und wer was übernimmt – für alle im Rudel.")
+        else L.t("Der Termin verschwindet mit Kommentaren – für alle im Rudel."),
+        L.t("Löschen"), { confirmDelete = false }) { if (event.rule != null) store.deleteSeries(event) else store.deleteEvent(event.id); onDismiss() }
+    if (askScope && occurrence != null) ScopeDialog(L.t("Termin in einer Serie ändern"), L.t("Für welche Termine sollen die Änderungen gelten?"),
+        listOfNotNull(if (!changesRule) L.t("Nur dieser Termin") to { store.saveOccurrence(timing.applied(e), event, occurrence) } else null,
+            if (hasEarlier) L.t("Dieser und alle folgenden") to { store.saveFollowing(timing.applied(e), event, occurrence) } else null,
+            L.t("Alle Termine der Serie") to { store.saveAll(timing.applied(e), event, occurrence) }),
+            // Kam „Sichern“ aus „Erst sichern?“, verfällt mit dem Abbrechen das Ziel der Mitteilung.
+            onDismiss = { askScope = false; Entwuerfe.app.aufgeben() }) { askScope = false; onDismiss() }
+}
+
+/**
+ * Für welche Termine einer Serie: eine Frage mit einer Antwort je Zeile (Wortlaut wie auf iOS), darunter „Abbrechen“.
+ * `onDone` nach der gewählten Antwort.
+ */
+@Composable
+private fun ScopeDialog(title: String, text: String, options: List<Pair<String, () -> Unit>>, danger: Boolean = false, onDismiss: () -> Unit, onDone: () -> Unit) {
+    val p = LocalPalette.current
+    AppDialog(onDismiss, title = { Text(title) }, text = { Text(text) }) {
+        options.forEach { (label, act) -> DialogConfirm(label, danger = danger) { act(); onDone() } }
+        DialogCancel(onClick = onDismiss)
+    }
+}
+
+/** So lang darf eine Notiz werden: Der Server nimmt einen Termin bis etwa 20 000 Zeichen Text. */
+const val NOTE_LIMIT = 8000
+
+/**
+ * Eine Auswahl als Feld mit Liste: Der gewählte Wert steht sichtbar im Feld, die übrigen klappen erst beim Antippen
+ * auf. Reihen von Chips liefen bei vielen Hunden oder Wiederholungen über mehrere Zeilen.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun <T> Choice(label: String, options: List<T>, selected: T, text: (T) -> String, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(open, { open = it }) {
+        OutlinedTextField(text(selected), {}, readOnly = true, singleLine = true, label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
+        ExposedDropdownMenu(open, { open = false }) {
+            options.forEach { o -> DropdownMenuItem(text = { Text(text(o)) }, onClick = { onSelect(o); open = false }) }
         }
     }
 }
@@ -437,7 +614,7 @@ private fun TimingRow(label: String, at: java.time.LocalDateTime, withTime: Bool
     val day = Day(at.toLocalDate())
     val color = if (wrong) p.health else p.ink
     @Composable fun Pill(text: String, describe: String, onClick: () -> Unit) =
-        Text(text, color = color, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(p.paper).clickable(onClick = onClick)
+        Text(text, color = color, fontWeight = FontWeight.Medium, modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).background(p.paper).clickable(onClick = onClick)
             .semantics { contentDescription = describe }.padding(horizontal = 10.dp, vertical = 6.dp))
     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.weight(1f), color = p.ink)
@@ -448,15 +625,16 @@ private fun TimingRow(label: String, at: java.time.LocalDateTime, withTime: Bool
     if (pickDay) {
         val zone = java.time.ZoneOffset.UTC
         val state = rememberDatePickerState(at.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli())
-        DatePickerDialog({ pickDay = false }, confirmButton = {
-            TextButton({ state.selectedDateMillis?.let { onChange(java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().atTime(at.toLocalTime())) }; pickDay = false }) { Text(L.t("Fertig"), color = p.accent) }
-        }, dismissButton = { TextButton({ pickDay = false }) { Text(L.t("Abbrechen"), color = p.ink) } }) { DatePicker(state) }
+        AppDialog({ pickDay = false }, wide = true, text = { DatePicker(state, colors = DatePickerDefaults.colors(containerColor = p.paper)) }) {
+            DialogConfirm(L.t("Fertig")) { state.selectedDateMillis?.let { onChange(java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().atTime(at.toLocalTime())) }; pickDay = false }
+            DialogCancel { pickDay = false }
+        }
     }
     if (pickTime) {
         val state = rememberTimePickerState(at.hour, at.minute, is24Hour = true)
-        AlertDialog({ pickTime = false }, containerColor = p.paper,
-            confirmButton = { TextButton({ onChange(at.toLocalDate().atTime(state.hour, state.minute)); pickTime = false }) { Text(L.t("Fertig"), color = p.accent) } },
-            dismissButton = { TextButton({ pickTime = false }) { Text(L.t("Abbrechen"), color = p.ink) } },
-            text = { TimePicker(state) })
+        AppDialog({ pickTime = false }, wide = true, text = { TimePicker(state) }) {
+            DialogConfirm(L.t("Fertig")) { onChange(at.toLocalDate().atTime(state.hour, state.minute)); pickTime = false }
+            DialogCancel { pickTime = false }
+        }
     }
 }

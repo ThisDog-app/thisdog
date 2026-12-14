@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreLocation
 import Foundation
 import Testing
@@ -173,5 +174,34 @@ struct PhoneWalkFromWatchTests {
         #expect(s.sent.map { abs($0.timeIntervalSinceNow) < 5 } == true)
         #expect(s.startedAt == r.startedAt)
         r.discard()
+    }
+
+    @Test("Hundefreunde: Keine Position innerhalb von 200 m um den Start, auch nicht auf dem Rückweg")
+    func privateRadius() {
+        let start = CLLocationCoordinate2D(latitude: 48.2245, longitude: 16.3780)
+        let near = CLLocationCoordinate2D(latitude: start.latitude + 150 / 111_320, longitude: start.longitude)
+        let far = CLLocationCoordinate2D(latitude: start.latitude + 260 / 111_320, longitude: start.longitude)
+        #expect(!Friends.shareable(start, origin: start))
+        #expect(!Friends.shareable(near, origin: start))
+        #expect(Friends.shareable(far, origin: start))
+    }
+
+    @Test("Hund in der Nähe nimmt nur Freundes-Links an")
+    func nearbyOnlyFriends() {
+        let k = Sealing.encode(SymmetricKey(size: .bits256))
+        #expect(NearbyShare.isFriendLink(URL(string: "https://thisdog.app/freund/abc#k=" + k)!))
+        #expect(!NearbyShare.isFriendLink(URL(string: "https://thisdog.app/anmelden/abc")!))
+        #expect(!NearbyShare.isFriendLink(URL(string: "https://thisdog.app/rudel/abc#k=" + k)!))
+        #expect(!NearbyShare.isFriendLink(URL(string: "https://example.org/freund/abc#k=" + k)!))
+    }
+
+    @Test("Runde nachtragen: 1 bis 1440 Minuten, keine Zukunft, Strecke lesbar")
+    func manualLimits() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(ManualWalkSheet.problem(start: now.addingTimeInterval(-60), minutes: 45, km: "3,2", now: now) == nil)
+        #expect(ManualWalkSheet.problem(start: now.addingTimeInterval(-60), minutes: 0, km: "", now: now) != nil)
+        #expect(ManualWalkSheet.problem(start: now.addingTimeInterval(-60), minutes: 1441, km: "", now: now) != nil)
+        #expect(ManualWalkSheet.problem(start: now.addingTimeInterval(600), minutes: 30, km: "", now: now) != nil)
+        #expect(ManualWalkSheet.problem(start: now.addingTimeInterval(-60), minutes: 30, km: "drei", now: now) != nil)
     }
 }

@@ -5,16 +5,24 @@ import SwiftUI
 struct DogScreen: View {
     @Environment(DogStore.self) private var store
     @Environment(Account.self) private var account
+    @Environment(Dogs.self) private var dogs
+    @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var hClass
     /// Kompakt nur beim iPhone im Querformat: wenig Höhe, viel Breite.
     @Environment(\.verticalSizeClass) private var vClass
     @Environment(\.tabDockClearance) private var dockClearance
+    /// Barrierefreiheits-Schriftgrößen: alles untereinander statt nebeneinander.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var reiter = DogScreen.startReiter
     @State private var editsProfile = false
     @State private var editing: HealthEditor.Item?
     @State private var addsWeight = false
-    @State private var showsEmergency = ProcessInfo.processInfo.arguments.contains("-notfall")
+    @State private var showsEmergency = DebugArgs.has("-notfall")
+    /// Übergabe, Dokumente, Berichte, Abrechnung.
+    @State private var extra: Extra?
+
+    enum Extra: String, Identifiable { case handover, documents, billing; var id: String { rawValue } }
 
     var body: some View {
         NavigationStack {
@@ -48,6 +56,8 @@ struct DogScreen: View {
                             }
                         }
                     }
+                    // Für Bildschirmfotos (nur Entwicklerfassung): `-blick unten` zeigt Notfallpass, Übergabe und Co.
+                    .defaultScrollAnchor(CalendarScreen.debugAnchor)
                 }
             }
             .background(Palette.paper)
@@ -65,6 +75,21 @@ struct DogScreen: View {
             .sheet(item: $editing) { HealthEditor(item: $0) }
             .sheet(isPresented: $addsWeight) { WeightEditor() }
             .ownView(isPresented: $showsEmergency, regular: hClass == .regular) { EmergencyPassScreen() }
+            // Mitteilung angetippt: Gesundheit (Tagebuch, Impfung, Fälligkeit) oder Notfallpass (entlaufen, Pass aufgerufen).
+            .onChange(of: router.show, initial: true) { _, show in
+                switch show {
+                case .health?: router.show = nil; reiter = .gesundheit
+                case .emergency?: router.show = nil; showsEmergency = true
+                default: break
+                }
+            }
+            .sheet(item: $extra) { e in
+                switch e {
+                case .handover: HandoverSheet()
+                case .documents: DocumentsScreen()
+                case .billing: BillingScreen()
+                }
+            }
         }
     }
 
@@ -136,13 +161,15 @@ struct DogScreen: View {
         case .stella:
             VStack(alignment: .leading, spacing: 36) {
                 dueRings
-                if vClass == .compact { weightSideBySide } else { weight }
+                if !limited { if vClass == .compact { weightSideBySide } else { weight } }
+                if limited { limitedHint }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .gesundheit:
             VStack(alignment: .leading, spacing: 36) {
                 health
-                HealthDiarySection()
+                if store.profile.sex == "f", !limited { HeatSection() }
+                if !limited { HealthDiarySection() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .futter:
@@ -150,14 +177,25 @@ struct DogScreen: View {
         }
     }
 
+    /// Hundesitter:innen mit „Nur das Nötige“: sagen, dass hier bewusst weniger steht – sonst wirkt es, als gäbe es nichts.
+    private var limitedHint: some View {
+        Text("Die Besitzer:innen teilen mit dir nur das Nötige. Impfungen, Entwurmungen, Gewicht, Tagebuch und Dokumente sehen nur sie.")
+            .font(.subheadline).foregroundStyle(Palette.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
     private var empty: some View {
         VStack(alignment: .leading, spacing: 16) {
+            DogSwitcher()
             Spacer()
             Text("Wer ist dein Hund?").font(.display(44)).foregroundStyle(Palette.ink)
             Text("Name, Geburtstag und Gewicht genügen für den Anfang. Daraus entstehen Alter, Geburtstag im Kalender und die Futtermenge.")
                 .font(.body).foregroundStyle(Palette.ink2)
-            Button { editsProfile = true } label: { Text("Hund anlegen").font(.headline).frame(maxWidth: .infinity, minHeight: 34) }
-                .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+            Button("Hund anlegen") { editsProfile = true }
+                .buttonStyle(.accent)
             Spacer()
         }
         .frame(maxWidth: 520)
@@ -176,36 +214,82 @@ struct DogScreen: View {
         let facts = [who.isEmpty ? nil : who, age.isEmpty ? nil : age, Self.funFact(for: p)].compactMap { $0 }
         let photo: CGFloat = tight ? 84 : vClass == .compact ? 92 : 112
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 16) {
+            DogSwitcher(spacing: 16)
+            // Mit den größten Schriften steht alles untereinander: Neben dem Foto blieben sonst nur Silben je Zeile.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            layout {
                 AvatarPicker(id: Avatar.dog, size: photo, isDog: true, label: String(localized: "Foto von \(p.name)"))
                 VStack(alignment: .leading, spacing: 4) {
                     // Nur der Name weicht dem Stift aus; darunter steht die volle Breite zur Verfügung.
                     Text(p.name).font(.display(vClass == .compact ? 32 : 40)).foregroundStyle(Palette.ink)
                         .lineLimit(1).minimumScaleFactor(0.5)
-                        .padding(.trailing, 44)
+                        .padding(.trailing, 52)
                     if !facts.isEmpty {
                         Text(facts.joined(separator: "\n")).font(.subheadline).foregroundStyle(Palette.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .overlay(alignment: .topTrailing) {
-                Button { editsProfile = true } label: {
-                    LineIcon("stift", size: 24)
-                        .foregroundStyle(Palette.accent)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Profil bearbeiten"))
+                Button { editsProfile = true } label: { LineIcon("stift", size: 22) }
+                    .buttonStyle(.symbol)
+                    .accessibilityLabel(String(localized: "Profil bearbeiten"))
             }
             .zIndex(1)
-            LeashTally(photo: photo, items: [
+            let tally: [(Int, String)] = [
                 (store.walks.count, String(localized: "Runden")),
                 (Int((store.walks.reduce(0) { $0 + $1.meters } / 1000).rounded()), String(localized: "Kilometer")),
                 (Revier(store.checkIns).spots.count, String(localized: "Orte")),
-            ])
+            ]
+            if typeSize.isAccessibilitySize {
+                // Auf der Leine überlappten die großen Zahlen; hier eine schlichte Liste.
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(tally.indices, id: \.self) { i in
+                        Text("\(tally[i].0) \(tally[i].1)").font(.headline).foregroundStyle(Palette.ink)
+                    }
+                }
+                .padding(.top, 16)
+                .accessibilityElement(children: .combine)
+            } else {
+                LeashTally(photo: photo, items: tally)
+            }
+            packStrip.padding(.top, 18)
         }
+    }
+
+    /// Das Rudel gleich unter dem Hund, in jeder Ansicht: wer dazugehört, mit Bild – ein Tipp öffnet es. Früher stand es
+    /// als Zeile ganz unten, unter Gesundheit und Futter, und war leicht zu übersehen.
+    private var packStrip: some View {
+        let members = account.currentPack?.members ?? []
+        let alone = members.count <= 1
+        return Button { account.presentsPack = true } label: {
+            HStack(spacing: 12) {
+                if alone {
+                    LineIcon("rudel", size: 24).foregroundStyle(Palette.accent)
+                        .frame(width: 40, height: 40).background(Palette.soft, in: Circle())
+                } else {
+                    HStack(spacing: -10) {
+                        ForEach(members.prefix(4)) { m in
+                            AvatarView(image: store.avatarImage(Avatar.member(m.id)), name: m.name, size: 34)
+                                .overlay(Circle().stroke(Palette.surface, lineWidth: 2))
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Rudel").font(.headline).foregroundStyle(Palette.ink)
+                    Text(packLine).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(String(localized: "Öffnet das Rudel"))
     }
 
     /// Die Zeile zum Schmunzeln: der nahe Geburtstag, sonst das Alter in Menschenjahren.
@@ -214,7 +298,7 @@ struct DogScreen: View {
         var next = birth
         while next < today { next = next.adding(years: 1) }
         let days = today.days(until: next)
-        if birth != today, days == 0 { return String(localized: "Heute ist Geburtstag! Alles Gute, \(p.name)!") }
+        if birth != today, days == 0 { return String(localized: "Heute ist Geburtstag. Alles Gute, \(p.name).") }
         if birth != today, days == 1 { return String(localized: "Morgen ist Geburtstag. Schon was besorgt?") }
         if birth != today, days <= 60 { return String(localized: "Noch \(days) Tage bis zum Geburtstag.") }
         let years = humanYears(months: Double(birth.days(until: today)) / 30.44, weightKg: p.weightKg)
@@ -246,12 +330,17 @@ struct DogScreen: View {
         if !upcoming.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 title(String(localized: "Was ansteht"))
-                HStack(alignment: .top, spacing: 12) {
+                // Ab den großen Schriften untereinander: Drei Ringe nebeneinander ließen nur Silben übrig.
+                let layout = typeSize >= .xxxLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                layout {
                     ForEach(Array(upcoming)) { d in
                         DueRing(due: d, onDone: store.canMarkDone(d) ? { withAnimation(.snappy) { store.markDone(d.id) } } : nil)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ForEach(0..<(3 - upcoming.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                    if typeSize < .xxxLarge {
+                        ForEach(0..<(3 - upcoming.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                    }
                 }
             }
         }
@@ -304,13 +393,9 @@ struct DogScreen: View {
         HStack {
             title(String(localized: "Gewicht"))
             Spacer()
-            Button { addsWeight = true } label: {
-                LineIcon("plus", size: 22).foregroundStyle(Palette.accent)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Gewicht eintragen"))
+            Button { addsWeight = true } label: { LineIcon("plus", size: 20) }
+                .buttonStyle(.symbol)
+                .accessibilityLabel(String(localized: "Gewicht eintragen"))
         }
     }
 
@@ -324,12 +409,12 @@ struct DogScreen: View {
     @ViewBuilder
     private var weightTarget: some View {
         if let target = store.profile.targetWeightKg {
-            Text("Wunschgewicht \(Self.kg(target)) kg").font(.footnote).foregroundStyle(Palette.ink3)
+            Text("Wunschgewicht \(Self.kg(target)) kg").font(.footnote).foregroundStyle(Palette.ink2)
         }
     }
 
     private var weightEmpty: some View {
-        Text("Noch kein Gewicht eingetragen.").font(.subheadline).foregroundStyle(Palette.ink3)
+        Text("Noch kein Gewicht eingetragen.").font(.subheadline).foregroundStyle(Palette.ink2)
     }
 
     private func weightChart(_ list: [WeightEntry]) -> some View {
@@ -373,20 +458,30 @@ struct DogScreen: View {
                 Text("Impfungen, Entwurmungen, Medikamente").font(.subheadline).foregroundStyle(Palette.ink2)
                 Spacer(minLength: 8)
                 Menu {
-                    Button { editing = .vaccination(Vaccination(id: newHealthID("vaccinations"))) } label: { Label { Text("Impfung") } icon: { Image("icon-spritze") } }
-                    Button { editing = .deworming(Deworming(id: newHealthID("deworming"))) } label: { Label { Text("Entwurmung") } icon: { Image("icon-tablette") } }
+                    if !limited {
+                        Button { editing = .vaccination(Vaccination(id: newHealthID("vaccinations"))) } label: { Label { Text("Impfung") } icon: { Image("icon-spritze") } }
+                        Button { editing = .deworming(Deworming(id: newHealthID("deworming"))) } label: { Label { Text("Entwurmung") } icon: { Image("icon-tablette") } }
+                    }
                     Button { editing = .medication(Medication(id: newHealthID("meds"))) } label: { Label { Text("Medikament") } icon: { Image("icon-flaeschchen") } }
                 } label: {
-                    LineIcon("plus", size: 22).foregroundStyle(Palette.accent)
+                    LineIcon("plus", size: 20).foregroundStyle(Palette.ink2)
                         .frame(width: 44, height: 44)
+                        .overlay { Circle().strokeBorder(Palette.line, lineWidth: 1) }
+                        .contentShape(Circle())
                         .contentShape(.hoverEffect, Circle())
                         .hoverEffect(.highlight)
                 }
                 .accessibilityLabel("Eintragen")
             }
+            if limited {
+                Text("Die Besitzer:innen teilen mit dir nur das Nötige: hier die Medikamente. Impfungen und Entwurmungen sehen nur sie.")
+                    .font(.subheadline).foregroundStyle(Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if items.isEmpty {
-                Text("Impfungen, Entwurmungen und Medikamente stehen hier, sortiert nach dem, was zuerst fällig wird.")
-                    .font(.subheadline).foregroundStyle(Palette.ink3)
+                Text(limited ? String(localized: "Gerade gibt es kein Medikament.")
+                             : String(localized: "Impfungen, Entwurmungen und Medikamente stehen hier, sortiert nach dem, was zuerst fällig wird."))
+                    .font(.subheadline).foregroundStyle(Palette.ink2)
             } else {
                 VStack(spacing: 0) {
                     ForEach(items) { item in
@@ -394,8 +489,10 @@ struct DogScreen: View {
                             HStack(spacing: 14) {
                                 LineIcon(item.symbol, size: 26).foregroundStyle(Palette.accent)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(item.title).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                                    Text(item.detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+                                    Text(item.title).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(2)
+                                    // Die Dosis ist das Wichtigste: zweizeilig statt abgeschnitten.
+                                    Text(item.detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(3)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer(minLength: 8)
                                 if let who = item.author {
@@ -457,8 +554,40 @@ struct DogScreen: View {
     private var extras: some View {
         VStack(alignment: .leading, spacing: 0) {
             extraRow(icon: "notfall", title: String(localized: "Notfallpass"), line: String(localized: "QR-Code fürs Halsband, falls jemand \(store.profile.name) findet")) { showsEmergency = true }
-            extraRow(icon: "rudel", title: String(localized: "Rudel"), line: packLine) { account.presentsPack = true }
+            extraRow(icon: "schluessel", title: String(localized: "Übergabe"), line: handoverLine) { extra = .handover }
+            // Mit „Nur das Nötige“ bekommen Hundesitter:innen keine Dokumente – dann auch keine leere Zeile.
+            if !limited {
+                extraRow(icon: "kopieren", title: String(localized: "Dokumente"), line: documentsLine) { extra = .documents }
+            }
+            // Berichte stehen in „Neues“, mit Reaktionen und Kommentaren.
+            extraRow(icon: "schreiben", title: String(localized: "Berichte"), line: reportsLine) {
+                router.show = .reports; router.tab = .neues
+            }
+            extraRow(icon: "wissen", title: String(localized: "Wissen"), line: String(localized: "Food-Check und Ratgeber: Was darf er fressen?")) { router.knowledge = true }
+            if !owner {
+                extraRow(icon: "bank", title: String(localized: "Abrechnung"), line: String(localized: "Runden und Besuche im Monat, zum Teilen als Tabelle")) { extra = .billing }
+            }
         }
+    }
+
+    private var owner: Bool { account.isOwner(of: store) }
+    private var limited: Bool { account.seesLess(store) }
+
+    private var handoverLine: String {
+        let h = store.handover
+        if h.isEmpty { return owner ? String(localized: "Was Hundesitter:innen wissen müssen") : String(localized: "Noch nichts eingetragen") }
+        if h.meals.isEmpty { return String(localized: "Futter, Tagesablauf, Wohnung") }
+        return h.meals.count == 1 ? String(localized: "1 Mahlzeit, Futter, Tagesablauf") : String(localized: "\(h.meals.count) Mahlzeiten, Futter, Tagesablauf")
+    }
+
+    private var documentsLine: String {
+        let n = store.documents.count
+        return n == 0 ? String(localized: "Impfpass, Versicherung, Befunde") : n == 1 ? String(localized: "1 Dokument") : String(localized: "\(n) Dokumente")
+    }
+
+    private var reportsLine: String {
+        guard let last = store.reports.max(by: { $0.date < $1.date }) else { return String(localized: "Ein paar Zeilen mit Foto ans Rudel") }
+        return String(localized: "Zuletzt \(CheckIns.whenText(last.date))")
     }
 
     private func extraRow(icon: String, title: String, line: String, action: @escaping () -> Void) -> some View {
@@ -467,7 +596,7 @@ struct DogScreen: View {
                 LineIcon(icon, size: 26).foregroundStyle(Palette.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
-                    Text(line).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
+                    Text(line).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
                 }
                 Spacer(minLength: 8)
             }
@@ -529,8 +658,10 @@ private struct LeashTally: View {
 /// Eine Fälligkeit als Ring: Wie viel vom Abstand seit dem letzten Mal vergangen ist.
 struct DueRing: View {
     let due: HealthDue
-    /// Abhaken (Impfung, Entwurmung, bald fällig); `nil`: kein Knopf.
+    /// Abhaken (Impfung, Entwurmung, bald fällig); `nil`: kein Button.
     var onDone: (() -> Void)? = nil
+    /// Wächst mit der Schrift mit, damit „in 10 Tagen“ im Ring bleibt.
+    @ScaledMetric(relativeTo: .footnote) private var side: CGFloat = 64
 
     var body: some View {
         let today = Day.today
@@ -545,19 +676,21 @@ struct DueRing: View {
                     .rotationEffect(.degrees(-90))
                 Text(DueChip.short(due.due))
                     .font(.display(15, weight: .bold, width: 80, relativeTo: .footnote))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(overdue ? Palette.danger : Palette.ink)
+                    .accessibilityLabel(overdue ? String(localized: "überfällig") : DueChip.short(due.due).replacingOccurrences(of: "\n", with: " "))
                     .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.7)
+                    .padding(side * 0.14)
             }
-            .frame(width: 64, height: 64)
+            .frame(width: side, height: side)
             VStack(alignment: .leading, spacing: 0) {
-                Text(due.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(due.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(2)
                 Text(due.kind).font(.caption).foregroundStyle(Palette.ink2)
             }
             .accessibilityElement(children: .combine)
             if let onDone {
                 Button("Erledigt", action: onDone)
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.mini).tint(Palette.accent)
+                    .buttonStyle(.level(.secondary, small: true))
             }
         }
     }
@@ -572,7 +705,7 @@ struct DueChip: View {
         let soon = !overdue && Day.today.days(until: due) <= 30
         Text(overdue ? String(localized: "überfällig") : Self.short(due).replacingOccurrences(of: "\n", with: " "))
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(overdue ? Palette.kind(.health) : soon ? Palette.accent : Palette.ink2)
+            .foregroundStyle(overdue ? Palette.danger : soon ? Palette.accentText : Palette.ink2)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(overdue ? Palette.kind(.health).opacity(0.12) : soon ? Palette.soft : Palette.line.opacity(0.6), in: Capsule())
     }
@@ -580,7 +713,10 @@ struct DueChip: View {
     static func short(_ due: Day) -> String {
         let n = Day.today.days(until: due)
         switch n {
-        case ..<0: return String(localized: "über-\nfällig")
+        // Überfällig: wie lange schon, statt eines getrennten „über-fällig“ im engen Ring.
+        case ..<(-59): return String(localized: "+\(-n / 30)\nMon.")
+        case -1: return String(localized: "+1\nTag")
+        case ..<0: return String(localized: "+\(-n)\nTage")
         case 0: return String(localized: "heute")
         case 1: return String(localized: "morgen")
         case 2..<45: return String(localized: "in \(n)\nTagen")

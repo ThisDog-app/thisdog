@@ -58,7 +58,14 @@ try {
 		case 'checkout.session.completed':
 			if (!in_array($o['payment_status'] ?? '', ['paid', 'no_payment_required'], true)) break;
 			$s = sponsor_of($pdo, null, $o['metadata']['sponsor'] ?? $o['client_reference_id'] ?? 0);
-			if ($s === null || $s['checkout_id'] !== ($o['id'] ?? null)) break;
+			if ($s === null || $s['checkout_id'] !== ($o['id'] ?? null)) {
+				// Bezahlt, aber ohne Buchung (abgebrochen und doch bezahlt, gelöscht): Der Betreiber muss erstatten oder
+				// freischalten – still übergehen hieße, jemand zahlt ein Abo ohne Platz.
+				notify_owner('Partnerplatz bezahlt, aber keine Buchung dazu', 'Stripe meldet eine bezahlte Kasse ohne passende Buchung.'
+					. "\nKasse: " . (string) ($o['id'] ?? '?') . "\nKund:in: " . (string) ($o['customer'] ?? '?') . "\nAbo: " . (string) ($o['subscription'] ?? '?')
+					. "\n\nBitte im Stripe-Dashboard prüfen und erstatten bzw. das Abo beenden.");
+				break;
+			}
 			$first = $s['status'] === 'pending';
 			// Bis die erste Rechnung gemeldet ist, gilt ein Monat; invoice.paid setzt das genaue Ende.
 			activate($pdo, $s, $o['subscription'] ?? null, $o['customer'] ?? null, $now + 32 * 86400);

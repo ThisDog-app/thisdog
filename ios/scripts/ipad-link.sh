@@ -70,7 +70,7 @@ cat > "$OUT/manifest.plist" <<PLIST
 </dict></dict></array></dict></plist>
 PLIST
 STAND=$(git log -1 --format='%h, %cd' --date=format-local:'%d.%m. %H:%M' 2>/dev/null)
-# Android dazu, wenn eine fertige APK da ist: eigener Knopf, denn itms-services gibt es nur auf dem iPhone.
+# Android dazu, wenn eine fertige APK da ist: eigener Button, denn itms-services gibt es nur auf dem iPhone.
 APK=../android/app/build/outputs/apk/release/app-release.apk
 ANDROID=""
 if [ -f "$APK" ]; then

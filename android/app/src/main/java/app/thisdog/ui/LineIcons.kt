@@ -53,7 +53,9 @@ fun lineIconRes(name: String): Int = when (name) {
     "schere" -> R.drawable.icon_schere
     "schluessel" -> R.drawable.icon_schluessel
     "schreiben" -> R.drawable.icon_schreiben
+    "senden" -> R.drawable.icon_senden
     "sonne" -> R.drawable.icon_sonne
+    "sprechblase" -> R.drawable.icon_sprechblase
     "spritze" -> R.drawable.icon_spritze
     "stift" -> R.drawable.icon_stift
     "tablette" -> R.drawable.icon_tablette

@@ -20,4 +20,10 @@ enum DigestShelf {
         defaults.set(data, forKey: key)
         WidgetCenter.shared.reloadAllTimelines()
     }
+
+    /// Abmelden, Konto löschen: Wochenwerte und Fälligkeiten stehen sonst weiter im Widget und auf der Watch.
+    static func clear() {
+        defaults.removeObject(forKey: key)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
 }

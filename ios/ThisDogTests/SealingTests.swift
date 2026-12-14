@@ -1,6 +1,7 @@
 import CryptoKit
 import CoreImage
 import Foundation
+import SwiftUI
 import UIKit
 import Testing
 @testable import ThisDog
@@ -109,15 +110,28 @@ struct RecoveryCodeTests {
     }
 }
 
-@Suite("Hund in der Nähe")
+@Suite("QR-Code mit Logo")
+@MainActor
 struct NearbyTests {
-    @Test("Der QR-Code enthält den ganzen Einladungslink samt Schlüssel")
-    func qrCode() throws {
-        let link = "https://thisdog.app/freund/abc123#k=\(Sealing.encode(SymmetricKey(size: .bits256)))"
-        let image = try #require(NearbySheet.qrImage(link))
-        let detector = try #require(CIDetector(ofType: CIDetectorTypeQRCode, context: nil))
-        let found = detector.features(in: try #require(CIImage(image: image))).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
-        #expect(found == [link])
+    /// Rendert den fertigen Code (mit Zeichen in der Mitte) wie auf dem Bildschirm und liest ihn mit dem System zurück.
+    private func scan(_ link: String, width: CGFloat) throws -> [String] {
+        let renderer = ImageRenderer(content: QRCodeView(text: link).frame(width: width, height: width))
+        renderer.scale = 2
+        let image = try #require(renderer.uiImage)
+        let detector = try #require(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        return detector.features(in: try #require(CIImage(image: image))).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    }
+
+    @Test("Kurzer Link: trotz Logo lesbar, auch klein")
+    func shortLinkReadable() throws {
+        let link = InviteSecret().link(base: URL(string: "https://thisdog.app/rudel/")!).absoluteString
+        #expect(try scan(link, width: 260) == [link])
+        #expect(try scan(link, width: 140) == [link])
+    }
+
+    @Test("Alter, langer Link: trotz Logo lesbar")
+    func longLinkReadable() throws {
+        let link = "https://thisdog.app/freund/abc123abc123abc123abc123#k=\(Sealing.encode(SymmetricKey(size: .bits256)))"
+        #expect(try scan(link, width: 260) == [link])
     }
 }
-

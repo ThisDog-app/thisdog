@@ -40,7 +40,7 @@ fun HelpSection() {
         Text(L.t("Support"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = p.ink)
         // Eine leise Zeile: Wer etwas melden will, findet sie; alle anderen stört sie nicht.
         Row(Modifier.clip(RoundedCornerShape(50)).clickable { reporting = true }.heightIn(min = 44.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LineIcon(Sym.FLAG, p.accent, 20.dp); Text(L.t("Problem melden"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
+            LineIcon(Sym.FLAG, p.accent, 20.dp); Text(L.t("Problem melden"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.accentText)
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(14.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
@@ -48,7 +48,7 @@ fun HelpSection() {
                 SelectionContainer { Text(code, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = p.ink) }
                 Text(remember { DeviceCode.description(context) }, fontSize = 12.sp, color = p.ink3)
             }
-            Text(if (copied) L.t("Kopiert") else L.t("Kopieren"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent,
+            Text(if (copied) L.t("Kopiert") else L.t("Kopieren"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accentText,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(L.t("Gerätecode"), code)); copied = true
                 }.padding(6.dp))
@@ -70,32 +70,35 @@ fun SupportSheet(onDismiss: () -> Unit) {
     var number by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val ready = !sending && text.trim().length >= 5 && "@" in email
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    /** `true`, wenn die Nachricht angekommen ist; sonst steht der Grund im Blatt. */
+    suspend fun send(): Boolean {
+        sending = true; message = null
+        try { number = Support.send(Graph.account.api, context, kind, email.trim(), text); return true }
+        catch (e: Api.Failure.Server) {
+            message = when (e.code) { "invalid_email" -> L.t("Die E-Mail-Adresse stimmt nicht."); "rate_limited" -> L.t("Gerade kamen zu viele Nachrichten. Versuch es in einer Viertelstunde noch einmal."); else -> L.t("Nicht gesendet. Versuch es noch einmal.") }
+        } catch (e: Exception) { message = L.t("Nicht gesendet. Prüfe die Verbindung und versuch es noch einmal.") }
+        finally { sending = false }
+        return false
+    }
+    // Aus „Erst senden?“: gesendet gleich weiter zum Ziel, statt beim Dank stehen zu bleiben.
+    val wache = EntwurfWache(number == null && text.isNotBlank(), EntwurfText.senden, sichern = { ready && send().also { if (it) onDismiss() } }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (number != null) {
                 Text(L.t("Danke"), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 30.sp, color = p.ink)
                 Text(L.t("Deine Nachricht hat die Nummer %1\$s. Die Antwort kommt per E-Mail an %2\$s, meist innerhalb von zwei Tagen.", number, email), fontSize = 16.sp, color = p.ink2)
-                Button(onDismiss, shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = p.accent)) { Text(L.t("Fertig")) }
+                ConfirmButton(L.t("Fertig"), Modifier.fillMaxWidth(), onClick = onDismiss)
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onDismiss) { Text(L.t("Abbrechen"), color = p.ink2) }
+                BarCancel(onClick = wache::schliessen)
                 Text(L.t("Problem melden"), fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                TextButton({
-                    sending = true; message = null
-                    scope.launch {
-                        try { number = Support.send(Graph.account.api, context, kind, email.trim(), text) }
-                        catch (e: Api.Failure.Server) {
-                            message = when (e.code) { "invalid_email" -> L.t("Die E-Mail-Adresse stimmt nicht."); "rate_limited" -> L.t("Gerade kamen zu viele Nachrichten. Versuch es in einer Viertelstunde noch einmal."); else -> L.t("Nicht gesendet. Versuch es noch einmal.") }
-                        } catch (e: Exception) { message = L.t("Nicht gesendet. Prüfe die Verbindung und versuch es noch einmal.") }
-                        sending = false
-                    }
-                }, enabled = ready) { Text(L.t("Senden"), color = if (ready) p.accent else p.ink3, fontWeight = FontWeight.SemiBold) }
+                TextButton({ scope.launch { send() } }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp).unavailable(ready)) { Text(L.t("Senden"), color = p.accentText, fontWeight = FontWeight.SemiBold) }
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("problem" to L.t("Problem"), "frage" to L.t("Frage"), "idee" to L.t("Idee")).forEachIndexed { i, (k, t) ->
                     SegmentedButton(selected = kind == k, onClick = { kind = k }, shape = SegmentedButtonDefaults.itemShape(i, 3), icon = {},
-                        colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accent)) { Text(t) }
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accentText)) { Text(t) }
                 }
             }
             OutlinedTextField(text, { if (it.length <= 5000) text = it }, Modifier.fillMaxWidth().heightIn(min = 150.dp), label = { Text(L.t("Was ist passiert?")) },

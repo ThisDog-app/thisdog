@@ -12,6 +12,8 @@ enum RecoveryCode {
         case invalid
         /// Richtig geschrieben, öffnet aber die Daten dieses Rudels nicht.
         case wrongPack
+        /// Im Rudel liegt noch nichts Verschlüsseltes, an dem sich der Schlüssel prüfen ließe.
+        case cannotCheck
     }
 
     private static let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")

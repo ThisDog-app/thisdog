@@ -98,7 +98,7 @@ fun PlaceContent(initial: Place, showsMap: Boolean, onClose: () -> Unit, onChang
                     place.area?.let { String.format(app.thisdog.i18n.L.locale, L.t("%,d m²"), it) })
                 Text(meta.joinToString(", "), fontSize = 14.sp, color = p.ink2, modifier = Modifier.padding(top = 4.dp))
             }
-            if (parent == null) RoundButton(Sym.CLOSE, L.t("Schließen"), 44.dp, p.ink2, onClose)
+            if (parent == null) SymbolButton(Sym.CLOSE, L.t("Schließen"), onClick = onClose)
         }
 
         place.checkedAt?.let { Box(Modifier.padding(top = 14.dp)) { CheckedBadge(it) } }
@@ -110,37 +110,29 @@ fun PlaceContent(initial: Place, showsMap: Boolean, onClose: () -> Unit, onChang
                 Box(Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(50)).background(p.soft), contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LineIcon(Sym.CHECK, p.accent, 20.dp)
-                        Text(L.t("Eingecheckt um %d:%02d").format(recent.date.hour, recent.date.minute), color = p.accent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text(L.t("Eingecheckt um %d:%02d").format(recent.date.hour, recent.date.minute), color = p.accentText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     }
                 }
             } else if (near) {
-                Button({ onNotice(checkIn(place)) }, Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White)) {
-                    Icon(Sym.PIN, Color.White, 18.sp); Spacer(Modifier.width(6.dp)); Text(L.t("Einchecken"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
+                AccentButton(L.t("Einchecken"), Modifier.weight(1f), icon = Sym.PIN) { onNotice(checkIn(place)) }
             }
             // Bewerten steht hier nur, wenn es schon Stimmen gibt; sonst lädt die Einladung weiter unten dazu ein.
             if (place.enoughVotes && myRating?.isRated != true) {
             val prominent = recent == null && !near
-            Button({ if (!signedIn) onPack() else rating = true }, Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = if (prominent) p.accent else p.soft, contentColor = if (prominent) Color.White else p.accent)) {
-                Icon(Sym.RATE, if (prominent) Color.White else p.accent, 18.sp); Spacer(Modifier.width(6.dp))
-                Text(if (place.voters > 0) L.t("Bewerten") else L.t("Ort bewerten"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
+            val label = if (place.voters > 0) L.t("Bewerten") else L.t("Ort bewerten")
+            if (prominent) AccentButton(label, Modifier.weight(1f), icon = Sym.RATE) { if (!signedIn) onPack() else rating = true }
+            else SecondaryButton(label, Modifier.weight(1f), icon = Sym.RATE) { if (!signedIn) onPack() else rating = true }
             }
         }
 
         // Noch nicht da: zu Fuß hinführen lassen (Karten-App des Telefons).
         if (recent == null && !near) {
-            OutlinedButton({ guide(context, place) }, Modifier.padding(top = 10.dp).fillMaxWidth().height(50.dp), shape = RoundedCornerShape(50),
-                border = androidx.compose.foundation.BorderStroke(1.dp, p.line), colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface, contentColor = p.ink)) {
-                LineIcon(Sym.COMPASS, p.ink, 20.dp); Spacer(Modifier.width(6.dp)); Text(L.t("Hinführen"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
+            QuietButton(L.t("Hinführen"), Modifier.padding(top = 10.dp).fillMaxWidth(), icon = Sym.COMPASS) { guide(context, place) }
         }
 
         if (scout && place.serverID != null) Row(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).clickable { checking = true }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Sym.SHIELD, p.accent, 18.sp); Text(L.t("Vor Ort prüfen"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
+            Icon(Sym.SHIELD, p.accent, 18.sp); Text(L.t("Vor Ort prüfen"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accentText)
         }
         // Besuche des eigenen Hundes und Freunde, die hier eingecheckt haben
         val mine = CheckIns.visits(place, store.checkIns)
@@ -177,15 +169,17 @@ fun PlaceContent(initial: Place, showsMap: Boolean, onClose: () -> Unit, onChang
 
         Box(Modifier.padding(top = 24.dp)) { PhotosSection(place) { reload++ } }
         Text(place.sourceNote, fontSize = 12.sp, color = p.ink3, modifier = Modifier.padding(top = 22.dp))
-        if (place.serverID != null) Text(if (reported) L.t("Danke, wir sehen es uns an.") else L.t("Stimmt etwas nicht?"), fontSize = 12.sp,
-            color = if (reported) p.ink3 else p.accent, modifier = Modifier.padding(top = 6.dp).clickable(enabled = !reported && signedIn) { reporting = true })
+        if (place.serverID != null) {
+            if (reported) Text(L.t("Danke, wir sehen es uns an."), fontSize = 13.sp, color = p.ink3, modifier = Modifier.padding(top = 6.dp))
+            else TextLink(L.t("Stimmt etwas nicht?"), enabled = signedIn, fontSize = 13.sp) { reporting = true }
+        }
     }
 
     if (checking) CheckSheet(place, onDismiss = { checking = false }) { onNotice(L.t("Vor Ort geprüft") to it) }
     if (rating) RateSheet(place, onDismiss = { rating = false }) { s ->
         place = place.copy(votes = s.votes, voters = s.voters, sizes = s.sizes); myRating = s.mine; onChange(place)
     }
-    if (reporting) AlertDialog(onDismissRequest = { reporting = false }, containerColor = p.paper,
+    if (reporting) AppDialog(onDismissRequest = { reporting = false },
         title = { Text(L.t("Was stimmt nicht?")) },
         text = {
             Column {
@@ -198,7 +192,7 @@ fun PlaceContent(initial: Place, showsMap: Boolean, onClose: () -> Unit, onChang
                 }
             }
         },
-        confirmButton = { TextButton({ reporting = false }) { Text(L.t("Abbrechen"), color = p.ink) } })
+    ) { DialogCancel { reporting = false } }
 }
 
 private enum class ChipStyle { YES, UNSURE, NO, KNOWN }
@@ -284,8 +278,7 @@ private fun MyRating(place: Place, m: PlaceService.Mine, onChange: () -> Unit) {
     Column(Modifier.padding(top = 18.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(L.t("Deine Bewertung"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = p.ink)
-            Text(L.t("Ändern"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onChange).padding(horizontal = 8.dp, vertical = 8.dp))
+            TextLink(L.t("Ändern"), onClick = onChange)
         }
         if (answered.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             answered.forEach { (f, v) -> FeatureChip(f.short, f.sym, if (v == 1) ChipStyle.YES else ChipStyle.NO) }
@@ -303,8 +296,7 @@ private fun Invite(place: Place, onRate: () -> Unit) {
         Text(L.t("Noch kaum bewertet"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = p.ink)
         Text(L.t("Warst du schon mit deinem Hund hier? In einer halben Minute sagst du, ob man frei laufen kann und ob es Wasser und Schatten gibt. Alle, die mit Hund herkommen, sehen es dann."),
             fontSize = 14.sp, color = p.ink2)
-        Button(onRate, Modifier.fillMaxWidth().height(48.dp).padding(top = 4.dp), shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White)) { Text(L.t("Ort bewerten"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        AccentButton(L.t("Ort bewerten"), Modifier.fillMaxWidth().padding(top = 4.dp), onClick = onRate)
         Text(when (place.voters) { 0 -> L.t("Noch niemand hat bewertet"); 1 -> L.t("1 Mensch hat bisher bewertet"); else -> L.t("%1\$s Menschen haben bisher bewertet", place.voters) },
             fontSize = 12.sp, color = p.ink2, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
@@ -338,28 +330,38 @@ fun RateSheet(place: Place, onDismiss: () -> Unit, onSaved: (PlaceService.Summar
     var sizes by remember { mutableStateOf(PlaceService.Sizes()) }
     var failed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    // Was vom Server kam: Nur was davon abweicht, ginge beim Schließen verloren.
+    var loaded by remember { mutableStateOf(emptyMap<PlaceFeature, Int>()) }
+    var loadedSizes by remember { mutableStateOf(PlaceService.Sizes()) }
+    val changed = answers.toMap() != loaded || sizes != loadedSizes
     LaunchedEffect(Unit) {
         val id = place.serverID ?: return@LaunchedEffect
         runCatching { PlaceService.summary(Graph.account.api, id) }.getOrNull()?.mine?.let { m ->
-            m.votes.forEach { (k, v) -> place.features.firstOrNull { it.key == k }?.let { answers[it] = v } }
-            m.sizes?.let { sizes = it }
+            // Schon etwas angetippt, während es lud? Dann bleibt das stehen.
+            val untouched = answers.toMap() == loaded && sizes == loadedSizes
+            loaded = m.votes.mapNotNull { (k, v) -> place.features.firstOrNull { it.key == k }?.let { f -> f to v } }.toMap()
+            m.sizes?.let { loadedSizes = it }
+            if (untouched) { answers.clear(); answers.putAll(loaded); sizes = loadedSizes }
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    /** `true`, wenn die Bewertung beim Server angekommen ist; sonst steht der Hinweis im Blatt. */
+    suspend fun save(): Boolean {
+        val id = place.serverID ?: run { onDismiss(); return true }
+        if (saving) return false
+        saving = true; failed = false
+        val votes = place.features.associate { it.key to answers[it] }
+        val ok = runCatching { PlaceService.vote(Graph.account.api, id, votes, sizes) }
+            .onSuccess { onSaved(it); onDismiss() }.onFailure { failed = true }.isSuccess
+        saving = false
+        return ok
+    }
+    val wache = EntwurfWache(changed, EntwurfText.bewertung, sichern = { save() }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onDismiss) { Text(L.t("Abbrechen"), color = p.ink2) }
+                BarCancel(onClick = wache::schliessen)
                 Text(place.name, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                TextButton({
-                    val id = place.serverID ?: return@TextButton onDismiss()
-                    saving = true; failed = false
-                    scope.launch {
-                        val votes = place.features.associate { it.key to answers[it] }
-                        runCatching { PlaceService.vote(Graph.account.api, id, votes, sizes) }
-                            .onSuccess { onSaved(it); onDismiss() }.onFailure { failed = true }
-                        saving = false
-                    }
-                }, enabled = !saving) { Text(L.t("Sichern"), color = p.accent, fontWeight = FontWeight.SemiBold) }
+                TextButton({ scope.launch { save() } }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp).unavailable(!saving)) { Text(L.t("Sichern"), color = p.accentText, fontWeight = FontWeight.SemiBold) }
             }
             Text(L.t("Was stimmt hier? Du kannst es später ändern."), fontSize = 14.sp, color = p.ink2, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
             place.features.forEach { f ->
@@ -370,7 +372,7 @@ fun RateSheet(place: Place, onDismiss: () -> Unit, onSaved: (PlaceService.Summar
                         listOf(1 to L.t("Ja"), 0 to L.t("Nein"), -1 to "?").forEachIndexed { i, (v, t) ->
                             SegmentedButton(selected = (answers[f] ?: -1) == v, onClick = { if (v < 0) answers.remove(f) else answers[f] = v },
                                 shape = SegmentedButtonDefaults.itemShape(i, 3), icon = {},
-                                colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accent)) { Text(t, fontSize = 13.sp) }
+                                colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accentText)) { Text(t, fontSize = 13.sp) }
                         }
                     }
                 }
@@ -393,7 +395,7 @@ private fun Pill(title: String, on: Boolean, sym: String? = null, onClick: () ->
     Row(Modifier.clip(RoundedCornerShape(50)).background(if (on) p.soft else p.surface).border(1.dp, if (on) Color.Transparent else p.line, RoundedCornerShape(50))
         .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         sym?.let { LineIcon(it, if (on) p.accent else p.ink2, 18.dp) }
-        Text(title, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) p.accent else p.ink2)
+        Text(title, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) p.accentText else p.ink2)
     }
 }
 
@@ -409,25 +411,27 @@ fun AddPlaceSheet(start: LatLng, onDismiss: () -> Unit, onAdded: (Place) -> Unit
     val features = remember { mutableStateListOf<PlaceFeature>() }
     var message by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    /** `true`, wenn der Ort eingetragen ist; sonst steht der Grund im Blatt. */
+    suspend fun save(): Boolean {
+        saving = true; message = null
+        val ok = runCatching { PlaceService.add(Graph.account.api, name.trim(), kind, center, features.filter { it in PlaceFeature.forPlace(kind == "dog_park") }.associate { it.key to 1 }) }
+            .onSuccess { onAdded(it); onDismiss() }
+            .onFailure { e ->
+                message = when ((e as? app.thisdog.data.Api.Failure.Server)?.code) {
+                    "rate_limited" -> L.t("Für heute hast du schon fünf Orte eingetragen. Morgen geht es weiter.")
+                    else -> if (e is app.thisdog.data.Api.Failure.NotSignedIn) L.t("Melde dich im Rudel an, dann kannst du Orte eintragen.") else L.t("Nicht eingetragen. Prüfe die Verbindung und versuche es noch einmal.")
+                }
+            }.isSuccess
+        saving = false
+        return ok
+    }
+    val wache = EntwurfWache(name.isNotBlank() || features.isNotEmpty(), EntwurfText.eintragen, sichern = { !saving && name.isNotBlank() && save() }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onDismiss) { Text(L.t("Abbrechen"), color = p.ink2) }
+                BarCancel(onClick = wache::schliessen)
                 Text(L.t("Ort eintragen"), fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                TextButton({
-                    saving = true; message = null
-                    scope.launch {
-                        runCatching { PlaceService.add(Graph.account.api, name.trim(), kind, center, features.filter { it in PlaceFeature.forPlace(kind == "dog_park") }.associate { it.key to 1 }) }
-                            .onSuccess { onAdded(it); onDismiss() }
-                            .onFailure { e ->
-                                message = when ((e as? app.thisdog.data.Api.Failure.Server)?.code) {
-                                    "rate_limited" -> L.t("Für heute hast du schon fünf Orte eingetragen. Morgen geht es weiter.")
-                                    else -> if (e is app.thisdog.data.Api.Failure.NotSignedIn) L.t("Melde dich im Rudel an, dann kannst du Orte eintragen.") else L.t("Nicht eingetragen. Prüfe die Verbindung und versuche es noch einmal.")
-                                }
-                            }
-                        saving = false
-                    }
-                }, enabled = !saving && name.isNotBlank()) { Text(L.t("Eintragen"), color = if (!saving && name.isNotBlank()) p.accent else p.ink3, fontWeight = FontWeight.SemiBold) }
+                TextButton({ scope.launch { save() } }, enabled = !saving && name.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp).unavailable(!saving && name.isNotBlank())) { Text(L.t("Eintragen"), color = p.accentText, fontWeight = FontWeight.SemiBold) }
             }
             Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(260.dp).clip(RoundedCornerShape(24.dp))) {
                 WalkMap(Modifier.fillMaxSize(), focus = start, focusZoom = 16.5, onCenter = { center = it })
@@ -487,7 +491,10 @@ fun RevierPanel() {
                     }
                 }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(L.t("Check-in löschen"), color = p.health) }, { menu = false; store.remove(app.thisdog.data.Kinds.checkIn, c.id) }, leadingIcon = { LineIcon(Sym.DELETE, p.health, 20.dp) })
+                    DropdownMenuItem({ Text(L.t("Check-in löschen"), color = p.danger) }, {
+                        menu = false; store.remove(app.thisdog.data.Kinds.checkIn, c.id)
+                        UndoNote.show(L.t("Check-in gelöscht")) { store.upsert(app.thisdog.data.Kinds.checkIn, c) }
+                    }, leadingIcon = { LineIcon(Sym.DELETE, p.danger, 20.dp) })
                 }
             }
         }
@@ -498,7 +505,7 @@ fun RevierPanel() {
 private fun Stat(n: Int, label: String) {
     val p = LocalPalette.current
     Row(verticalAlignment = Alignment.Bottom) {
-        Text("$n ", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = p.accent)
+        Text("$n ", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = p.accentText)
         Text(label, fontSize = 16.sp, color = p.ink2, modifier = Modifier.padding(bottom = 2.dp))
     }
 }

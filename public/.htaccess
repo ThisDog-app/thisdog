@@ -22,6 +22,10 @@
 	RewriteCond %{HTTP_HOST} !^thisdog\.app$ [NC]
 	RewriteRule ^ https://thisdog.app%{REQUEST_URI} [R=301,L]
 
+	# Datenordner und unfreigegebene Fotos gibt es im Web nicht – auch wenn sie
+	# durch eine Fehlkonfiguration hier liegen (Fotos liefert nur api/photo.php aus).
+	RewriteRule ^(api/)?(stella-daten|fotos)(/|$) - [R=404,L]
+
 	# Der Anmeldelink aus der Mail: thisdog.app/anmelden/<Geheimnis>.
 	#
 	# Er steht in einer Nachricht, die ein Mensch liest, und sieht deshalb
@@ -34,6 +38,8 @@
 	# öffnet iOS den Link direkt in der App (Universal Link); sonst zeigt die
 	# Seite, wie man dazukommt.
 	RewriteRule ^rudel/([A-Za-z0-9_-]+)/?$ rudel.php?t=$1 [L]
+	# Kurz: thisdog.app/rudel/#<Geheimnis> – alles steht hinter dem „#“, der Server sieht nur /rudel/.
+	RewriteRule ^rudel/?$ rudel.php [L]
 
 	# Notfallpass: thisdog.app/notfall/<Schlüssel> – die Seite hinter dem QR-Code
 	# am Halsband. Bewusst kein Universal Link: Wer den Hund findet, hat die App
@@ -44,6 +50,7 @@
 	# Wie beim Rudel öffnet iOS den Link in der App; den Schlüssel hinter dem
 	# „#“ schickt kein Browser an den Server.
 	RewriteRule ^freund/([A-Za-z0-9_-]+)/?$ freund.php [L]
+	RewriteRule ^freund/?$ freund.php [L]
 
 	# Datenschutz und Impressum, für App Store Connect und aus der App heraus verlinkt.
 	RewriteRule ^datenschutz/?$ rechtliches/datenschutz.html [L]
@@ -82,10 +89,10 @@
 	# Food-Check und die Gassirunden. Ein eingebetteter Rahmen bekommt nichts.
 	Header always set Permissions-Policy "camera=(self), geolocation=(self), microphone=(), payment=(), usb=()"
 
-	# Ein halbes Jahr nur über HTTPS. Bewusst ohne `preload` und ohne
-	# Subdomains: Beides ist schwer zurückzunehmen, wenn eine Subdomain einmal
-	# ohne Zertifikat auskommen muss.
-	Header always set Strict-Transport-Security "max-age=15552000"
+	# Ein halbes Jahr nur über HTTPS, samt Subdomains. Das kostet nichts: Die
+	# Endung .app steht ohnehin in der HSTS-Liste der Browser, jede Subdomain
+	# braucht dort sowieso HTTPS. Bewusst ohne `preload`.
+	Header always set Strict-Transport-Security "max-age=15552000; includeSubDomains"
 
 	# Der Service Worker und die Versionsdatei dürfen nie aus dem Cache kommen,
 	# sonst erreichen Aktualisierungen die Installationen nicht.
@@ -115,7 +122,17 @@
 	AddType font/woff2 .woff2
 </IfModule>
 
-# Konfiguration und Datenbank nicht ausliefern
-<FilesMatch "(config\.php|\.sqlite|\.sqlite-wal|\.sqlite-shm|\.log)$">
-	Require all denied
+# Konfiguration und Datenbank nicht ausliefern – auch nicht, was sonst im Datenordner entsteht, falls er durch eine
+# Fehlkonfiguration doch im Webordner landet: Push-Schlüssel und -Token, Zähler, Sicherungen.
+<FilesMatch "(config\.php|\.sqlite|\.sqlite-wal|\.sqlite-shm|\.log|\.p8|apns-jwt\.json|\.user\.ini)$">
+	<IfModule mod_authz_core.c>
+		Require all denied
+	</IfModule>
+	<IfModule !mod_authz_core.c>
+		Order allow,deny
+		Deny from all
+	</IfModule>
 </FilesMatch>
+
+# Verzeichnislisten sind in der Serverkonfiguration aus (Produktion: 403). Bewusst kein „Options -Indexes“ hier: Erlaubt
+# der Hoster das in .htaccess nicht (AllowOverride), antwortete sonst die ganze Seite mit 500.

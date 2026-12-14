@@ -91,23 +91,9 @@ class Revier(all: List<CheckIn>, now: LocalDate = LocalDate.now()) {
         var n: Badge? = null
         val top = spots.firstOrNull()
         if (top != null && top.visits >= 10) earned += Badge("stammgast", app.thisdog.ui.Sym.BADGE, L.t("Stammgast"), top.name)
-        else if (top != null) n = Badge("stammgast", app.thisdog.ui.Sym.BADGE, L.t("Stammgast"), L.t("noch %1\$s Besuche in %2\$s", 10 - top.visits, top.name))
+        else if (top != null) n = Badge("stammgast", app.thisdog.ui.Sym.BADGE, L.t("Stammgast"), if (10 - top.visits == 1) L.t("noch 1 Besuch in %1\$s", top.name) else L.t("noch %1\$s Besuche in %2\$s", 10 - top.visits, top.name))
         if (spots.size >= 5) earned += Badge("entdecken", app.thisdog.ui.Sym.MAP, L.t("Auf Entdeckungstour"), L.t("%1\$s verschiedene Orte", spots.size))
         else if (n == null && spots.isNotEmpty()) n = Badge("entdecken", app.thisdog.ui.Sym.MAP, L.t("Auf Entdeckungstour"), L.t("noch %1\$s neue Orte", 5 - spots.size))
-        val sundays = sundayStreak(all, now)
-        if (sundays >= 4) earned += Badge("sonntag", app.thisdog.ui.Sym.SUN, L.t("Sonntagsrunde"), L.t("%1\$s Sonntage in Folge", sundays))
         badges = earned; next = n
-    }
-
-    companion object {
-        /** Wie viele Sonntage in Folge (bis zum letzten Sonntag) es mindestens einen Check-in gab. */
-        fun sundayStreak(all: List<CheckIn>, now: LocalDate): Int {
-            val sundays = all.map { it.date.toLocalDate() }.filter { it.dayOfWeek == DayOfWeek.SUNDAY }.toSet()
-            var day = now.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-            if (day !in sundays) day = day.minusWeeks(1)
-            var n = 0
-            while (day in sundays) { n++; day = day.minusWeeks(1) }
-            return n
-        }
     }
 }

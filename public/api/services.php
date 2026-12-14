@@ -21,7 +21,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 	$body = json_decode((string) file_get_contents('php://input'), true);
 	$id = (int) ($body['sponsor'] ?? 0);
 	if (($body['action'] ?? '') !== 'tap' || $id <= 0) respond(['error' => 'bad_request'], 400);
-	// Je Anschluss höchstens dreimal in der Stunde: Wer sich durchtippt, bläht die Zahl für den Partner nicht auf.
+	// Je Anschluss höchstens dreimal in der Stunde: Wer sich durchtippt, bläht die Zahl für Partner:innen nicht auf.
 	if (rate_ok('spt_' . $id, 3)) {
 		try { sponsor_count(db(), $id, 'taps'); } catch (Throwable $e) { error_log('[stella] Anzeige gezählt: ' . $e->getMessage()); }
 	}

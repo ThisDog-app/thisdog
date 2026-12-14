@@ -59,6 +59,8 @@ try {
 		respond($cached + ['cached' => true]);
 	}
 
+	// Der Router ist ein fremder Dienst: über alle Besucher:innen zusammen höchstens so viele Abfragen am Tag (SRV-23).
+	if (!rate_ok('router_alle', (int) cfg('ROUTER_DAY_LIMIT', 3000), 86400, false)) respond(['error' => 'router_unavailable'], 503);
 	$route = fetch_route($fromRund, $to);
 	write_route($pdo, $key, $route);
 	respond($route + ['cached' => false]);

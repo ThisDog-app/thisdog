@@ -3,6 +3,7 @@ import CoreLocation
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 /// Zeichnet eine Runde auf – auch im Hintergrund, wenn das Telefon in der Tasche liegt.
 ///
@@ -25,6 +26,8 @@ final class WalkRecorder: NSObject {
     private(set) var startedAt: Date?
     /// Läuft gerade eine Runde auf der Watch? Dann bietet das iPhone keine zweite an.
     private(set) var runsOnWatch = false
+    /// Pipi, Kot, Erbrochen, Durchfall – unterwegs angetippt.
+    private(set) var marks: [WalkMark] = []
 
     /// Gelaufene Sekunden bis zur letzten Pause plus seit dem letzten Weiterlaufen.
     private var banked: Double = 0
@@ -65,6 +68,8 @@ final class WalkRecorder: NSObject {
     }
 
     var isAuthorized: Bool { authorization == .authorizedWhenInUse || authorization == .authorizedAlways }
+    /// Abgelehnt oder gesperrt: Die App kann nicht mehr selbst fragen, nur noch in die Einstellungen schicken.
+    var isDenied: Bool { authorization == .denied || authorization == .restricted }
 
     func seconds(at now: Date = Date()) -> Double {
         banked + (runningSince.map { now.timeIntervalSince($0) } ?? 0)
@@ -78,9 +83,11 @@ final class WalkRecorder: NSObject {
 
     var pace: Double? { meters >= 100 ? seconds() / 60 / (meters / 1000) : nil }
 
-    /// Für „Wohin heute?“: einmal den Standort, ohne aufzuzeichnen.
+    /// Für „Wohin heute?“: einmal den Standort, ohne aufzuzeichnen. Ist er abgelehnt, geht es in die Einstellungen –
+    /// sonst bewirkte „Standort freigeben“ nichts.
     func locateOnce() {
         if authorization == .notDetermined { manager.requestWhenInUseAuthorization(); return }
+        if isDenied { AppSettings.open(); return }
         manager.requestLocation()
     }
 
@@ -103,6 +110,7 @@ final class WalkRecorder: NSObject {
         meters = 0
         banked = 0
         splits = []
+        marks = []
         last = nil
         startedAt = Date()
         runningSince = Date()
@@ -110,7 +118,22 @@ final class WalkRecorder: NSObject {
         begin()
         persist()
         startActivity()
+        remindIfForgotten()
         onChange?()
+    }
+
+    /// Vergessen zu beenden fällt sonst erst Stunden später auf (5-h-Runde in der Abrechnung): nach drei Stunden fragen.
+    static let forgottenAfter: TimeInterval = 3 * 3600
+    private static let forgottenID = "runde-laeuft-noch"
+
+    private func remindIfForgotten() {
+        guard liveLocation else { return }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Läuft eure Runde noch?")
+        content.body = String(localized: "Sie läuft seit drei Stunden. Wenn ihr schon zu Hause seid, schließ sie in Gassi ab.")
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.forgottenAfter, repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.forgottenID, content: content, trigger: trigger))
     }
 
     func pause() {
@@ -142,7 +165,21 @@ final class WalkRecorder: NSObject {
         defer { reset() }
         guard let startedAt, meters >= 20 || total >= 60 else { return nil }
         return Walk(id: Walk.newID(), start: startedAt.timeIntervalSince1970 * 1000, end: Date().timeIntervalSince1970 * 1000,
-                    seconds: total, meters: meters, path: Polyline.encode(Track.simplify(coordinates)))
+                    seconds: total, meters: meters, path: Polyline.encode(Track.simplify(coordinates)), marks: marks)
+    }
+
+    /// Eine Markierung an der laufenden Runde: jetzt, hier (wenn der Standort bekannt ist).
+    func mark(_ kind: String, at now: Date = Date()) {
+        guard phase != .idle else { return }
+        marks.append(WalkMark(t: now.timeIntervalSince1970 * 1000, k: kind, lat: here?.latitude, lng: here?.longitude))
+        persist()
+    }
+
+    /// Die letzte Markierung zurücknehmen (vertippt).
+    func unmark() {
+        guard !marks.isEmpty else { return }
+        marks.removeLast()
+        persist()
     }
 
     func discard() {
@@ -160,12 +197,14 @@ final class WalkRecorder: NSObject {
 
     private func reset() {
         if phase != .idle { onEnd?() }
+        if liveLocation { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.forgottenID]) }
         endActivity()
         phase = .idle
         coordinates = []
         meters = 0
         banked = 0
         splits = []
+        marks = []
         runningSince = nil
         startedAt = nil
         last = nil
@@ -205,12 +244,14 @@ final class WalkRecorder: NSObject {
         var runningSince: Date?
         var startedAt: Date?
         var splits: [Double]
+        /// Fehlt in Runden, die eine ältere Fassung angefangen hat.
+        var marks: [WalkMark]?
     }
 
     private func persist() {
         guard liveLocation else { return }
         let s = Saved(phase: phase, lat: coordinates.map(\.latitude), lon: coordinates.map(\.longitude), meters: meters,
-                      banked: banked, runningSince: runningSince, startedAt: startedAt, splits: splits)
+                      banked: banked, runningSince: runningSince, startedAt: startedAt, splits: splits, marks: marks)
         try? JSONEncoder().encode(s).write(to: file, options: .atomic)
     }
 
@@ -223,6 +264,7 @@ final class WalkRecorder: NSObject {
         runningSince = s.runningSince
         startedAt = s.startedAt
         splits = s.splits
+        marks = s.marks ?? []
         if phase == .recording { begin() }
         activity = Activity<WalkActivityAttributes>.activities.first
     }
@@ -332,7 +374,11 @@ enum LiveStart {
     static func observe() {
         Task {
             for await data in Activity<WalkActivityAttributes>.pushToStartTokenUpdates {
-                UserDefaults.standard.set(data.map { String(format: "%02x", $0) }.joined(), forKey: tokenKey)
+                let hex = data.map { String(format: "%02x", $0) }.joined()
+                UserDefaults.standard.set(hex, forKey: tokenKey)
+                // Der Server startet die Anzeige nur für Kennungen, die ein angemeldetes Gerät vorher gemeldet hat.
+                struct Body: Encodable { let token: String; let environment: String; let kind = "liveStart" }
+                let _: Ok? = try? await Api().post("push.php", ["action": "register"], body: Body(token: hex, environment: PushEnvironment.current))
             }
         }
     }

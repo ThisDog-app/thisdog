@@ -1,11 +1,37 @@
 import SwiftUI
 
-/// Termin anlegen oder bearbeiten.
+/// Termin anlegen oder bearbeiten. Der Termin gehört zum Hund in der Umgebung; einen neuen kann man mit mehreren
+/// Hunden einem anderen geben.
 struct EventEditor: View {
     @Environment(DogStore.self) private var store
+    @Environment(Dogs.self) private var dogs
     @Environment(\.dismiss) private var dismiss
 
+    /// Was der Kalender zum Bearbeiten öffnet: der Termin, der Hund, zu dem er gehört, und – beim Antippen eines
+    /// Eintrags – der Tag des Vorkommens. An ihm hängen Übernahme und Kommentare; beim Anlegen gibt es ihn nicht.
+    struct Target: Identifiable {
+        let store: DogStore
+        let event: DogEvent
+        var day: Day? = nil
+        var id: String { "\(store.id)|\(event.id)|\(day?.iso ?? "")" }
+
+        /// Was der Editor zeigt: bei einer Serie das angetippte Vorkommen – einzeln geändert oder wie die Regel es vorgibt.
+        @MainActor var shown: DogEvent {
+            guard let day, event.rule != nil, store.event(id: event.id) != nil else { return event }
+            return store.shown(event, on: day)
+        }
+    }
+
+    /// Für welche Termine einer Serie eine Änderung oder ein Löschen gilt.
+    enum Scope { case one, following, all }
+
+    /// Mit mehreren Hunden der Hund für einen neuen Termin; `nil`: der aus der Umgebung.
+    @State private var dogID: String?
+    private var target: DogStore { dogID.flatMap(dogs.store(id:)) ?? store }
+
     let isNew: Bool
+    /// Das angetippte Vorkommen; nur damit gibt es „Wer übernimmt?“ und Kommentare.
+    let occurrence: Day?
     @State private var title: String
     @State private var allDay: Bool
     /// Beginn und Ende mit Tag und Uhrzeit; ganztägig zählen nur die Tage.
@@ -16,12 +42,29 @@ struct EventEditor: View {
     @State private var until: Date
     @State private var notes: String
     @State private var confirmsDelete = false
+    @State private var confirmsDiscard = false
+    @State private var asksScope = false
+    /// Ein angefangener Kommentar zum Vorkommen. Er gehört nicht zum Termin, geht aber genauso wenig verloren:
+    /// „Sichern“ schickt ihn mit, Abbrechen und Mitteilungen fragen erst.
+    @State private var comment = ""
+    /// Der gespeicherte Termin bzw. die Serie: Daran hängen Übernahme, Kommentare und Löschen.
     private let original: DogEvent
+    /// Was der Editor beim Öffnen zeigte – bei Serien das Vorkommen.
+    private let base: DogEvent
+    /// Wie der Editor aufging – zum Vergleich, ob es etwas zu verlieren gäbe.
+    private let initialTimes: EventTimes
+    private let initialUntil: Date
 
-    init(event: DogEvent, isNew: Bool) {
+    /// `shown`: bei einem Vorkommen einer Serie, was es gerade ist (`Target.shown`); sonst der Termin selbst.
+    init(event: DogEvent, isNew: Bool, occurrence: Day? = nil, shown: DogEvent? = nil) {
         original = event
         self.isNew = isNew
+        self.occurrence = isNew ? nil : occurrence
+        let event = shown ?? event
+        base = event
         let range = EventTimes(event: event, isNew: isNew)
+        initialTimes = range
+        initialUntil = (event.untilDay ?? Day(date: range.start).adding(years: 1)).date
         _title = State(initialValue: event.title)
         _allDay = State(initialValue: range.allDay)
         _start = State(initialValue: range.start)
@@ -38,15 +81,46 @@ struct EventEditor: View {
         if repetition != nil, hasUntil, Day(date: until) < startDay { return String(localized: "Die Serie endet vor ihrem Beginn.") }
         return nil
     }
+    /// Ein Vorkommen einer Serie: Beim Sichern und Löschen fragt der Editor, für welche Termine es gilt.
+    private var isOccurrence: Bool { !isNew && original.rule != nil && occurrence != nil }
+    /// Ein schon einzeln geändertes Vorkommen: Änderungen gelten nur für dieses.
+    private var isMoved: Bool { isOccurrence && base.isException }
+    /// Nicht das erste Vorkommen: Dann gibt es „Dieser und alle folgenden“.
+    private var hasEarlier: Bool { isOccurrence && (original.startDay.map { occurrence! > $0 } ?? false) }
+    /// Regel oder Ende geändert: Das ergibt für ein einzelnes Vorkommen keinen Sinn.
+    private var changesRule: Bool {
+        repetition != base.rule || hasUntil != (base.untilDay != nil) || (hasUntil && until != initialUntil)
+    }
+    private var hasChanges: Bool {
+        title != base.title || notes != base.notes || repetition != base.rule
+            || hasUntil != (base.untilDay != nil) || (hasUntil && until != initialUntil)
+            || EventTimes(allDay: allDay, start: start, end: end) != initialTimes || dogID != nil
+    }
+    private var commentPending: Bool { EventTalk.isPending(comment) && !isNew && occurrence != nil }
     private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && problem == nil }
     private var parts: DatePickerComponents { allDay ? .date : [.date, .hourAndMinute] }
 
     var body: some View {
         NavigationStack {
+          ScrollViewReader { proxy in
             Form {
                 Section {
                     TextField("Titel, z. B. Tierarzt", text: $title)
                         .font(.body.weight(.semibold))
+                }
+                if dogs.hasSeveral {
+                    Section {
+                        if isNew {
+                            Picker("Hund", selection: Binding(get: { target.id }, set: { dogID = $0 })) {
+                                ForEach(dogs.stores) { s in Text(dogs.name(of: s)).tag(s.id) }
+                            }
+                            .pickerStyle(.menu)
+                        } else {
+                            LabeledContent("Hund", value: dogs.name(of: store))
+                        }
+                    } footer: {
+                        Text("Der Termin gehört ins Rudel dieses Hundes; sehen können ihn nur die Menschen dort.")
+                    }
                 }
                 Section {
                     Toggle("Ganztägig", isOn: $allDay.animation())
@@ -57,63 +131,149 @@ struct EventEditor: View {
                 } footer: {
                     if let span = EventTimes.spanText(start: start, end: end, allDay: allDay) { Text(span) }
                 }
-                Section {
-                    Picker("Wiederholung", selection: $repetition.animation()) {
-                        Text("Einmalig").tag(Repetition?.none)
-                        ForEach(Repetition.allCases, id: \.self) { r in
-                            Text(r.label).tag(Repetition?.some(r))
+                if isMoved {
+                    Section {} footer: { Text("Dieser Termin wurde einzeln geändert. Änderungen gelten nur für ihn.") }
+                } else {
+                    Section {
+                        Picker("Wiederholung", selection: $repetition.animation()) {
+                            Text("Einmalig").tag(Repetition?.none)
+                            ForEach(Repetition.allCases, id: \.self) { r in
+                                Text(r.label).tag(Repetition?.some(r))
+                            }
+                        }
+                        // Ein Menü statt einer Liste aller Möglichkeiten: Die meisten Termine wiederholen sich nicht.
+                        .pickerStyle(.menu)
+                        if repetition != nil {
+                            Toggle("Endet", isOn: $hasUntil.animation())
+                            if hasUntil {
+                                DatePicker("Am", selection: $until, in: start..., displayedComponents: .date)
+                            }
                         }
                     }
-                    if repetition != nil {
-                        Toggle("Endet", isOn: $hasUntil.animation())
-                        if hasUntil {
-                            DatePicker("Am", selection: $until, in: start..., displayedComponents: .date)
-                        }
-                    }
-                } footer: {
-                    if !isNew, original.rule != nil { Text("Änderungen gelten für alle Termine dieser Serie.") }
                 }
-                Section("Notizen") {
-                    TextField("Details zum Termin", text: $notes, axis: .vertical)
+                Section("Details") {
+                    TextField("", text: $notes, axis: .vertical)
+                        .accessibilityLabel("Details")
                         .lineLimit(3...8)
                 }
                 if let problem {
-                    Section { Text(problem).foregroundStyle(Palette.kind(.health)) }
+                    Section { Text(problem).foregroundStyle(Palette.danger) }
+                }
+                if !isNew, let occurrence {
+                    EventTalkSections(event: original, day: occurrence, draft: $comment)
                 }
                 if !isNew {
                     Section {
-                        Button(original.rule == nil ? String(localized: "Termin löschen") : String(localized: "Serie löschen"), role: .destructive) {
+                        Button(original.rule == nil || isOccurrence ? String(localized: "Termin löschen") : String(localized: "Serie löschen"), role: .destructive) {
                             confirmsDelete = true
                         }
+                        .id("ende")
                     }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(isNew ? String(localized: "Neuer Termin") : String(localized: "Termin bearbeiten")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Speichern"), disabled: !canSave) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) {
+                    if hasChanges || commentPending { confirmsDiscard = true } else { dismiss() }
+                }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { sendComment(); save() }
             }
-            .confirmationDialog(original.rule == nil ? String(localized: "Termin löschen?") : String(localized: "Serie löschen?"),
+            // Termin geändert, Kommentar angefangen oder beides: Die Rückfrage sagt, was „Sichern“ dann tut.
+            .discardGuard(hasChanges: hasChanges || commentPending, confirm: $confirmsDiscard,
+                          wording: EventTalk.wording(eventChanged: hasChanges, commentPending: commentPending), save: {
+                if hasChanges, !canSave { return false }
+                sendComment()
+                if hasChanges { save() } else { dismiss() }
+                return true
+            }) { dismiss() }
+            .confirmationDialog(isOccurrence ? String(localized: "Termin in einer Serie löschen")
+                                : original.rule == nil ? String(localized: "Termin löschen?") : String(localized: "Serie löschen?"),
                                 isPresented: $confirmsDelete, titleVisibility: .visible) {
-                Button("Löschen", role: .destructive) {
-                    store.delete(id: original.id)
-                    dismiss()
+                if isOccurrence, let day = occurrence {
+                    Button("Nur diesen Termin", role: .destructive) { store.cancelOccurrence(of: original, on: day); dismiss() }
+                    if hasEarlier {
+                        Button("Diesen und alle folgenden", role: .destructive) { store.deleteFollowing(of: original, from: day); dismiss() }
+                    }
+                    Button("Ganze Serie", role: .destructive) { store.deleteSeries(original); dismiss() }
+                } else {
+                    Button("Löschen", role: .destructive) {
+                        if original.rule == nil { store.delete(id: original.id) } else { store.deleteSeries(original) }
+                        dismiss()
+                    }
                 }
             } message: {
-                Text(original.rule == nil ? String(localized: "„\(original.title)“ wird entfernt.") : String(localized: "„\(original.title)“ wird mit allen Wiederholungen entfernt."))
+                if isOccurrence {
+                    Text("„\(base.title)“ – welche Termine sollen für alle im Rudel verschwinden?")
+                } else {
+                    Text(original.rule == nil ? String(localized: "„\(original.title)“ wird entfernt.") : String(localized: "„\(original.title)“ wird mit allen Wiederholungen entfernt."))
+                }
             }
+            .confirmationDialog(String(localized: "Termin in einer Serie ändern"), isPresented: $asksScope, titleVisibility: .visible) {
+                if !changesRule { Button("Nur dieser Termin") { apply(.one) } }
+                if hasEarlier { Button("Dieser und alle folgenden") { apply(.following) } }
+                Button("Alle Termine der Serie") { apply(.all) }
+                // Kam „Sichern“ aus „Erst sichern?“, verfällt mit dem Abbrechen das Ziel der Mitteilung.
+                Button("Abbrechen", role: .cancel) { Drafts.shared.abandon() }
+            } message: {
+                Text("Für welche Termine sollen die Änderungen gelten?")
+            }
+            #if DEBUG
+            // Für Bildschirmfotos der Kommentare: `-blick unten` zeigt das Ende des Formulars.
+            // Für Bildschirmfotos der Rückfragen bei Serien: `-serienfrage aendern` bzw. `-serienfrage loeschen`.
+            .task {
+                let args = ProcessInfo.processInfo.arguments
+                guard isOccurrence, let i = args.firstIndex(of: "-serienfrage"), i + 1 < args.count else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if args[i + 1] == "aendern" { asksScope = true } else if args[i + 1] == "loeschen" { confirmsDelete = true }
+            }
+            .task { if CalendarScreen.debugAnchor == .bottom { try? await Task.sleep(for: .milliseconds(400)); proxy.scrollTo("ende", anchor: .bottom) } }
+            #endif
+          }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
     }
 
-    private func save() {
-        var ev = EventTimes(allDay: allDay, start: start, end: end).applied(to: original)
+    /// Der Termin mit allem, was im Editor steht.
+    private var edited: DogEvent {
+        var ev = EventTimes(allDay: allDay, start: start, end: end).applied(to: base)
         ev.title = title.trimmingCharacters(in: .whitespaces)
         ev.repetition = repetition?.rawValue ?? ""
         ev.repeatUntil = repetition != nil && hasUntil ? Day(date: until).iso : ""
         ev.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        store.save(ev)
+        return ev
+    }
+
+    /// Schickt einen angefangenen Kommentar ab (wie der Senden-Button daneben).
+    private func sendComment() {
+        guard commentPending, let day = occurrence else { return }
+        _ = store.addComment(to: original, on: day, text: comment)
+        comment = ""
+    }
+
+    private func save() {
+        guard isOccurrence, let day = occurrence else {
+            target.save(edited)
+            return dismiss()
+        }
+        if isMoved {
+            store.saveOccurrence(edited, of: original, on: day)
+            dismiss()
+        } else if hasChanges {
+            asksScope = true
+        } else {
+            dismiss()
+        }
+    }
+
+    /// Sichert ein Vorkommen einer Serie: nur dieses, dieses und alle folgenden oder alle.
+    private func apply(_ scope: Scope) {
+        guard let day = occurrence else { return }
+        switch scope {
+        case .one: store.saveOccurrence(edited, of: original, on: day)
+        case .following: store.saveFollowing(edited, of: original, from: day)
+        case .all: store.saveAll(edited, of: original, at: day)
+        }
         dismiss()
     }
 }

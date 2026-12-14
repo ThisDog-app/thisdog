@@ -73,8 +73,9 @@ try {
 			respond(['ok' => false, 'msg' => 'term_short'], 400);
 		}
 
-		// Derselbe Begriff zählt je Anschluss höchstens einmal pro Stunde: Sonst hebt ein Einzelner ihn nach oben.
-		if (!rate_ok('log_t_' . substr(sha1($term), 0, 16), 1)) respond(['ok' => true]);
+		// Derselbe Begriff zählt je Anschluss höchstens einmal pro Stunde: Sonst hebt ein Einzelner ihn nach oben. Über
+		// alle zusammen höchstens 5000 Einträge am Tag.
+		if (!rate_ok('log_t_' . substr(sha1($term), 0, 16), 1) || !rate_ok('log_alle', 5000, 86400, false)) respond(['ok' => true]);
 
 		$pdo->beginTransaction();
 		$pdo->prepare('INSERT INTO terms(term, count, last_ts) VALUES(:t, 1, :ts)
@@ -84,9 +85,11 @@ try {
 			->execute([':ts' => $now, ':t' => $term]);
 		$pdo->commit();
 
-		// Rohdaten älter als ein Jahr werden nicht mehr gebraucht.
+		// Rohdaten älter als ein Jahr werden nicht mehr gebraucht, Begriffe, die nur einmal vorkamen und seit einem
+		// halben Jahr nicht mehr, auch nicht – sonst wächst die Tabelle mit jedem Tippfehler und jedem Spam (SRV-23).
 		if (random_int(1, 200) === 1) {
 			$pdo->prepare('DELETE FROM hits WHERE ts < :cut')->execute([':cut' => $now - 365 * 86400]);
+			$pdo->prepare('DELETE FROM terms WHERE count <= 1 AND last_ts < :cut')->execute([':cut' => $now - 182 * 86400]);
 		}
 
 		respond(['ok' => true]);

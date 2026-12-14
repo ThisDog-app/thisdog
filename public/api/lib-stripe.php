@@ -69,7 +69,9 @@ function stripe_checkout(array $sponsor, int $priceCents, string $base): array
 		'locale' => 'de',
 		'expires_at' => time() + 1800,
 		'success_url' => $base . '/partner?danke={CHECKOUT_SESSION_ID}',
-		'cancel_url' => $base . '/partner?abgebrochen=' . $sponsor['id'],
+		// Abbrechen nur mit dem Geheimnis dieser Buchung – mit der fortlaufenden Nummer allein ließ sich jede offene Buchung
+		// eines anderen löschen, der dann für einen Platz zahlte, der nie freigeschaltet wurde (SRV-07).
+		'cancel_url' => $base . '/partner?abgebrochen=' . $sponsor['id'] . '&t=' . rawurlencode((string) ($sponsor['cancel'] ?? '')),
 	];
 	if (filter_var(cfg('STRIPE_AUTOMATIC_TAX', false), FILTER_VALIDATE_BOOLEAN)) $params['automatic_tax'] = ['enabled' => 'true'];
 	$s = stripe_call('POST', '/v1/checkout/sessions', $params);

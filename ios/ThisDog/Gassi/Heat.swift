@@ -92,18 +92,21 @@ struct HeatBanner: View {
         if let paws = heat.warning, let air = heat.air, let surface = heat.surface() {
             let color = paws == .bad ? Palette.kind(.health) : Palette.kind(.warning)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    LineIcon("sonne", size: 20).foregroundStyle(color)
-                    Text("\(Int(air.rounded())) °C – Asphalt etwa \(Int(surface.rounded())) °C")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                // Hinweis zusammen vorlesen; der Link zu den Wetterdaten bleibt für VoiceOver ein eigenes Element.
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        LineIcon("sonne", size: 20).foregroundStyle(color)
+                        Text("\(Int(air.rounded())) °C – Asphalt etwa \(Int(surface.rounded())) °C")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                    }
+                    Text(Asphalt.advice(paws)).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(Asphalt.advice(paws)).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
                 WeatherCredit()
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .accessibilityElement(children: .combine)
         }
     }
 }

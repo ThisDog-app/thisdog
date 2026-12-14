@@ -39,7 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Der Reiter „Adressen“ auf Gassi (wie ServiceViews.swift): Tierärzte, Hundefriseure, Tierbedarf … aus OpenStreetMap.
+ * Der Reiter „Adressen“ auf Gassi (wie ServiceViews.swift): Tierärzt:innen, Hundefriseur:innen, Tierbedarf … aus OpenStreetMap.
  * Bleibt über Reiterwechsel und Drehen erhalten, wie [GassiUi]; Liste und Karte lesen beide von hier.
  */
 class ServiceUi {
@@ -109,9 +109,7 @@ fun ServicesPanel(onLocate: () -> Unit) {
     var explains by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (here == null) {
-            OutlinedButton(onLocate, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, p.line)) {
-                LineIcon(Sym.MY_LOCATION, p.accent, 20.dp); Spacer(Modifier.width(8.dp)); Text(L.t("Standort freigeben"), color = p.accent, fontWeight = FontWeight.SemiBold)
-            }
+            SecondaryButton(L.t("Standort freigeben"), icon = Sym.MY_LOCATION, onClick = onLocate)
             return@Column
         }
         SearchField(s.query, { s.query = it; s.shown = ServiceFinder.PAGE })
@@ -126,9 +124,7 @@ fun ServicesPanel(onLocate: () -> Unit) {
         when {
             s.failed && !s.loaded -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(L.t("Adressen konnten nicht geladen werden."), fontSize = 15.sp, color = p.ink2)
-                OutlinedButton({ s.retry++ }, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, p.line)) {
-                    Text(L.t("Nochmal"), color = p.accent, fontWeight = FontWeight.SemiBold)
-                }
+                QuietButton(L.t("Erneut versuchen")) { s.retry++ }
             }
             !s.loaded -> Text(L.t("Adressen werden gesucht …"), fontSize = 15.sp, color = p.ink3, modifier = Modifier.padding(vertical = 12.dp))
             list.isEmpty() && sponsor == null -> Text(
@@ -147,18 +143,16 @@ fun ServicesPanel(onLocate: () -> Unit) {
                     Box(Modifier.clickable { s.selected = sv }) { ServiceRow(sv, here) }
                     if (i < shown.size - 1) HorizontalDivider(Modifier.padding(start = 50.dp), color = p.line)
                 }
-                if (list.size > s.shown) TextButton({ s.shown += ServiceFinder.PAGE }, Modifier.padding(top = 4.dp)) {
-                    Text(L.t("Mehr zeigen"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
-                }
+                if (list.size > s.shown) TextLink(L.t("Mehr zeigen"), Modifier.padding(top = 4.dp)) { s.shown += ServiceFinder.PAGE }
             }
         }
         if (s.failed && s.loaded) Text(L.t("Adressen konnten nicht geladen werden."), fontSize = 13.sp, color = p.ink3)
         Footer { explains = true }
     }
-    if (explains) AlertDialog(onDismissRequest = { explains = false }, containerColor = p.paper,
+    if (explains) AppDialog(onDismissRequest = { explains = false },
         title = { Text(L.t("Warum steht oben eine Anzeige?")) },
         text = { Text(L.t("Betriebe können je Gegend einen Platz oben in den Adressen kaufen. Er ist immer als Anzeige gekennzeichnet. Die übrige Liste ist nach Entfernung sortiert und nicht käuflich, Bewertungen und Daten bleiben unberührt.")) },
-        confirmButton = { TextButton({ explains = false }) { Text(L.t("Verstanden"), color = p.accent) } })
+    ) { DialogConfirm(L.t("Verstanden")) { explains = false } }
 }
 
 /** Klein ganz unten: woher die Daten sind und warum oben eine Anzeige stehen kann. Kein Wort über den Kauf. */
@@ -172,9 +166,9 @@ private fun Footer(onExplain: () -> Unit) {
         val at = line.indexOf(link)
         Text(buildAnnotatedString {
             append(line)
-            if (at >= 0) addStyle(SpanStyle(color = p.accent, fontWeight = FontWeight.SemiBold), at, at + link.length)
+            if (at >= 0) addStyle(SpanStyle(color = p.accentText, fontWeight = FontWeight.SemiBold), at, at + link.length)
         }, fontSize = 12.sp, color = p.ink3, modifier = Modifier.clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org"))) })
-        Text(L.t("Warum steht oben eine Anzeige?"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accent, modifier = Modifier.clickable(onClick = onExplain))
+        Text(L.t("Warum steht oben eine Anzeige?"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accentText, modifier = Modifier.clickable(onClick = onExplain))
     }
 }
 
@@ -200,7 +194,7 @@ fun AdTag(modifier: Modifier = Modifier) {
         modifier = modifier.border(1.dp, p.line, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
-/** Kleines Etikett für Tierärzte mit Notdienst. */
+/** Kleines Etikett für Tierarztpraxen mit Notdienst. */
 @Composable
 private fun EmergencyTag() {
     val p = LocalPalette.current
@@ -289,10 +283,7 @@ private fun Section(title: String, body: String) {
 @Composable
 private fun ActionButton(title: String, modifier: Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
-    OutlinedButton(onClick, modifier.height(48.dp), shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 8.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, p.line), colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface, contentColor = p.accent)) {
-        Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    SecondaryButton(title, modifier, onClick = onClick)
 }
 
 /** Öffnet Telefon, Browser oder Karten-App; gibt es keine passende App, passiert nichts. */

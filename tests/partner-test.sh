@@ -102,7 +102,7 @@ check "Weiter weg nicht" "$(curl -s "$U/api/services.php?lat=48.30&lon=16.39" | 
 curl -s -o /dev/null -H "Content-Type: application/json" -d '{"action":"tap","sponsor":1}' "$U/api/services.php"
 curl -s -o /dev/null -H "Content-Type: application/json" -d '{"action":"tap","sponsor":1}' "$U/api/services.php"
 check "Gezeigt einmal je Stunde und Anschluss, geöffnet gezählt" "$(db "SELECT views, taps FROM sponsor_stats WHERE sponsor_id = 1")" "1|2"
-check "Die Partnerseite listet aktuelle Partner" "$(curl -s "$U/partner.php" | grep -c 'Aktuelle Partner')" "1"
+check "Die Partnerseite listet aktuelle Partnerbetriebe" "$(curl -s "$U/partner.php" | grep -c 'Aktuelle Partnerbetriebe')" "1"
 check "Gegend jetzt vergeben" "$(curl -s "$U/partner.php?platz=node/1" | grep -c 'Gegend vergeben')" "1"
 
 INV='{"type":"invoice.paid","data":{"object":{"subscription":"sub_1","customer":"cus_1","lines":{"data":[{"period":{"start":1,"end":4102444800}}]}}}}'
@@ -123,7 +123,9 @@ check "Zum Kundenbereich bei Stripe" "$(curl -s -o /dev/null -w "%{redirect_url}
 
 echo "Abbrechen und Ende"
 check "Andere Gegend buchen" "$(buchen node/7 '')" "303 https://checkout.stripe.test/cs_test_3"
-curl -s -o /dev/null "$U/partner.php?abgebrochen=2"
+ABBRUCH=$(grep 'checkout/sessions' "$T/stripe/log" | tail -1 | php -r 'parse_str(explode(" ", trim(stream_get_contents(STDIN)), 3)[2], $p); echo $p["cancel_url"];')
+check "Ohne das Geheimnis der Buchung löscht niemand eine offene Kasse (SRV-07)" "$(curl -s -o /dev/null "$U/partner.php?abgebrochen=2"; curl -s -o /dev/null "$U/partner.php?abgebrochen=2&t=falsch0123456789"; db "SELECT COUNT(*) FROM sponsors WHERE id = 2")" "1"
+curl -s -o /dev/null "$U/partner.php?${ABBRUCH#*\?}"
 check "Kasse abgebrochen: Gegend sofort wieder frei" "$(db "SELECT COUNT(*) FROM sponsors WHERE id = 2") $(curl -s "$U/partner.php?platz=node/7" | grep -c 'Weiter zur Kasse')" "0 1"
 check "Ein laufender Platz lässt sich so nicht löschen" "$(curl -s -o /dev/null "$U/partner.php?abgebrochen=1"; db "SELECT status FROM sponsors WHERE id = 1")" "active"
 check "Admin: Bereich Partnerplätze" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'Struppi GmbH')" "1"
@@ -149,12 +151,12 @@ check "Verwaltung: läuft, ohne Abo und Kundenbereich" "$(curl -s "$U/partner.ph
 check "Gegend belegt: zweiter Eintrag geht nicht" "$(apc partner_add '{"lat":48.2190,"lon":16.3890,"place":"node/4","name":"Café Wuff","kind":"cafe","until":""}') $(curl -s "$U/partner.php?platz=node/4" | grep -c 'Gegend vergeben')" "409 1"
 check "Admin: selbst eingetragen, unbefristet" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'läuft unbefristet\|selbst eingetragen')" "2"
 BIS=$(date -v+10d +%Y-%m-%d 2>/dev/null || date -d '+10 days' +%Y-%m-%d)
-check "Laufzeit: Vergangenes nicht, Zukunft schon (bis Tagesende)" "$(apc partner_until "{\"id\":$MID,\"until\":\"2020-01-01\"}") $(apc partner_until "{\"id\":$MID,\"until\":\"$BIS\"}") $(db "SELECT strftime('%Y-%m-%d %H:%M', paid_until, 'unixepoch', 'localtime') FROM sponsors WHERE id = $MID")" \
+check "Laufzeit: Vergangenes nicht, Zukunft schon (bis Tagesende)" "$(apc partner_until '{"id":'"$MID"',"until":"2020-01-01"}') $(apc partner_until '{"id":'"$MID"',"until":"'"$BIS"'"}') $(db "SELECT strftime('%Y-%m-%d %H:%M', paid_until, 'unixepoch', 'localtime') FROM sponsors WHERE id = $MID")" \
   "422 200 $BIS 23:59"
 check "Gebuchte Plätze nicht über die Laufzeit ändern" "$(apc partner_until '{"id":1,"until":""}')" "422"
 check "Neuer Link: alter gilt nicht mehr" "$(ap partner_link "{\"id\":$MID}" | json 'echo str_contains($d["link"], "/partner/verwalten/") ? "link" : "-";') $(curl -s "$U/partner.php?verwalten=$MLINK" | grep -c 'gilt nicht')" "link 1"
 check "Beenden: sofort weg" "$(apc partner_end "{\"id\":$MID}") $(curl -s "$U/api/services.php?lat=48.22&lon=16.39" | json 'echo json_encode($d["sponsor"]);')" "200 null"
-check "Wieder an" "$(apc partner_until "{\"id\":$MID,\"until\":\"\"}") $(curl -s "$U/api/services.php?lat=48.22&lon=16.39" | json 'echo $d["sponsor"]["name"];')" "200 Tierklinik Prater"
+check "Wieder an" "$(apc partner_until '{"id":'"$MID"',"until":""}') $(curl -s "$U/api/services.php?lat=48.22&lon=16.39" | json 'echo $d["sponsor"]["name"];')" "200 Tierklinik Prater"
 check "Ohne Treffer in OSM: Stelle von der Karte, ohne E-Mail" "$(ap partner_add '{"lat":48.3001,"lon":16.3901,"name":"Gassi-Shop Weit","kind":"shop","until":"","sendLink":true}' | json 'echo $d["link"] === null ? "kein-link" : "link";') $(db "SELECT substr(place_id, 1, 5) FROM sponsors WHERE name = 'Gassi-Shop Weit'")" \
   "kein-link eigen"
 check "Falsche E-Mail oder Art" "$(apc partner_add '{"lat":48.5,"lon":16.5,"name":"X","kind":"shop","email":"nein"}') $(apc partner_add '{"lat":48.5,"lon":16.5,"name":"X","kind":"park"}')" "422 422"

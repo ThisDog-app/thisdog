@@ -101,18 +101,47 @@ enum KeyStore {
         return SymmetricKey(data: data)
     }
 
-    static func setPackKey(_ key: SymmetricKey, for pack: Int) {
+    /// Legt den Schlüssel ab und liest ihn zur Probe zurück. `false`: Der Schlüsselbund hat ihn nicht genommen – dann
+    /// darf damit nichts versiegelt werden, sonst wären die Daten mit einem Schlüssel verschlossen, den es nirgends gibt.
+    /// Ein vorhandener Eintrag wird ersetzt, nicht erst gelöscht: Scheitert das Schreiben, bleibt der alte erhalten.
+    @discardableResult
+    static func setPackKey(_ key: SymmetricKey, for pack: Int) -> Bool {
         let data = key.withUnsafeBytes { Data($0) }
         let q = query("pack-\(pack)")
-        SecItemDelete(q as CFDictionary)
-        var add = q
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        add[kSecAttrLabel as String] = String(localized: "ThisDog: Schlüssel für Rudel \(pack)")
-        SecItemAdd(add as CFDictionary, nil)
+        var status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = q
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            add[kSecAttrLabel as String] = String(localized: "ThisDog: Schlüssel für Rudel \(pack)")
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        guard status == errSecSuccess, let back = packKey(pack) else { return false }
+        return back.withUnsafeBytes { Data($0) } == data
     }
 
     static func removePackKey(_ pack: Int) {
         SecItemDelete(query("pack-\(pack)") as CFDictionary)
+    }
+
+    /// Das Geheimnis der letzten Einladung je Rudel: Es öffnet den Rudel-Schlüssel und gehört deshalb hierher, nicht in die Einstellungen.
+    static func inviteSecret(_ pack: Int) -> InviteSecret? {
+        var q = query("einladung-\(pack)")
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 16 else { return nil }
+        return InviteSecret(bytes: data)
+    }
+
+    static func setInviteSecret(_ secret: InviteSecret?, for pack: Int) {
+        let q = query("einladung-\(pack)")
+        SecItemDelete(q as CFDictionary)
+        guard let secret else { return }
+        var add = q
+        add[kSecValueData as String] = secret.bytes
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrLabel as String] = String(localized: "ThisDog: Einladung für Rudel \(pack)")
+        SecItemAdd(add as CFDictionary, nil)
     }
 }

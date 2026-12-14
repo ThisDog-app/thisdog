@@ -11,7 +11,7 @@ declare(strict_types=1);
  * 1. Der öffentliche Overpass-Server ist launisch. Er antwortet mal in einer
  *    Sekunde, mal gar nicht («server too busy»). Wer einmal geholt hat, soll
  *    davon nichts mehr merken.
- * 2. Eine Anfrage je Stadtviertel und Monat ist fair. Eine je Besucher und
+ * 2. Eine Anfrage je Stadtviertel und Monat ist fair. Eine je Besuch und
  *    Aufruf wäre es nicht.
  * 3. Der Standort geht damit an diesen Server statt an einen fremden – und
  *    zwar auf gut einen Kilometer gerundet.
@@ -89,6 +89,9 @@ try {
 		respond(['places' => with_checks($pdo, with_votes($pdo, with_own($pdo, $cached, $cellLat, $cellLon, $me)), $me), 'cell' => $cell, 'cached' => true]);
 	}
 
+	// Overpass ist ein öffentlicher Dienst: Über alle Besucher:innen zusammen höchstens so viele kalte Abfragen am Tag, sonst
+	// sperrt er die Adresse des Servers (SRV-23). Wer darüber liegt, bekommt einen alten Stand oder später einen neuen.
+	if (!rate_ok('overpass_alle', (int) cfg('OVERPASS_DAY_LIMIT', 1500), 86400, false)) throw new RuntimeException('Tagesgrenze für Overpass erreicht');
 	$ergebnis = fetch_places($cellLat, $cellLon);
 	write_cell($pdo, $cell, $ergebnis['places'], $ergebnis['vollstaendig']);
 	respond([

@@ -125,8 +125,8 @@ struct MonthGrid: View {
     }
 
     private func color(_ day: Day, inMonth: Bool, isToday: Bool, isSelected: Bool) -> Color {
-        if isSelected { return isToday ? .white : Palette.paper }
-        if isToday { return Palette.accent }
+        if isSelected { return isToday ? Palette.onAccent : Palette.paper }
+        if isToday { return Palette.accentText }
         if !inMonth { return Palette.ink3.opacity(0.55) }
         return day < today ? Palette.ink3 : Palette.ink
     }

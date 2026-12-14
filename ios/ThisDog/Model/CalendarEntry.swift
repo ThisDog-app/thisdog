@@ -17,8 +17,8 @@ enum EntryKind: String, Sendable, CaseIterable {
 
 /// Ein einzelnes Vorkommen im Kalender – ein eigener Termin, ein Teil einer Serie oder ein Hinweis.
 struct CalendarEntry: Identifiable, Hashable, Sendable {
-    /// Eindeutig je Vorkommen (Serien: Kennung + Nummer).
-    let id: String
+    /// Eindeutig je Vorkommen (Serien: Kennung + Nummer); mit mehreren Hunden dazu der Hund.
+    var id: String
     /// Der gespeicherte Termin, zu dem das Vorkommen gehört; `nil` bei Hinweisen, die man nicht bearbeitet.
     let eventID: String?
     let title: String
@@ -32,6 +32,28 @@ struct CalendarEntry: Identifiable, Hashable, Sendable {
     let kind: EntryKind
     let repetition: Repetition?
     let tipSlug: String
+    /// Mit mehreren Hunden: zu welchem Hund (`DogStore.id`) der Eintrag gehört und wie er heißt. Leer bei einem Hund
+    /// und bei Hinweisen, die für alle gelten.
+    var dog = ""
+    var dogName = ""
+    /// Bei einem einzeln verschobenen Vorkommen einer Serie: der Tag laut Regel. An ihm hängen Übernahme und
+    /// Kommentare, damit sie mit dem Termin umziehen.
+    var original: Day? = nil
+
+    /// Der Tag, an dem Übernahme und Kommentare hängen: laut Regel, sonst der Beginn.
+    var occurrenceDay: Day { original ?? start }
+    /// Ein einzeln geändertes Vorkommen einer Serie.
+    var isMovedOccurrence: Bool { original != nil }
+
+    /// Derselbe Eintrag, einem Hund zugeordnet. Die Kennung bekommt den Hund vorangestellt: Zwei Rudel können
+    /// dieselben Kennungen haben (zusammengeführte Daten, „due_…“).
+    func tagged(dog: String, name: String) -> CalendarEntry {
+        var e = self
+        e.id = "\(dog)|\(id)"
+        e.dog = dog
+        e.dogName = name
+        return e
+    }
 
     var isEditable: Bool { eventID != nil }
     var spanDays: Int { start.days(until: end) + 1 }
@@ -73,8 +95,11 @@ enum CalendarBuilder {
 
     /// Wie in der Web-App: Das erste Vorkommen bleibt immer, damit der Beginn einer Serie sichtbar ist,
     /// auch wenn er länger zurückliegt.
-    static func occurrences(of ev: DogEvent, today: Day = .today) -> [CalendarEntry] {
-        guard let start = ev.startDay else { return [] }
+    ///
+    /// `exceptions`: die Ausnahmen dieser Serie (`DogEvent.exceptionOf`). Abgesagte Vorkommen fallen weg, verschobene
+    /// stehen mit ihren eigenen Daten da. Eine Ausnahme selbst hat keine Vorkommen – sie kommt über ihre Serie.
+    static func occurrences(of ev: DogEvent, today: Day = .today, exceptions: [DogEvent] = []) -> [CalendarEntry] {
+        guard !ev.isException, let start = ev.startDay else { return [] }
         let span = ev.endDay.map { max(0, start.days(until: $0)) } ?? 0
         let kind: EntryKind = .personal
 
@@ -85,6 +110,9 @@ enum CalendarBuilder {
         }
 
         guard let rule = ev.rule else { return [entry(start, 0)] }
+
+        var replaced: [Day: DogEvent] = [:]
+        for x in exceptions { if let (series, day) = x.exceptionOf, series == ev.id { replaced[day] = x } }
 
         let from = today.firstOfMonth.adding(months: -monthsBack)
         let lastMonth = today.firstOfMonth.adding(months: monthsAhead)
@@ -105,7 +133,25 @@ enum CalendarBuilder {
             if let until, d > until { break }
             if n == 0 || d >= from { out.append(entry(d, n)) }
         }
-        return out
+        out.removeAll { replaced[$0.start] != nil }
+        // Verschobene Vorkommen: mit eigenen Daten, aber an der Serie (Bearbeiten, Übernahme, Kommentare).
+        for (day, x) in replaced where !x.isCancelled {
+            guard let s = x.startDay else { continue }
+            let last = max(x.endDay ?? s, s)
+            var e = CalendarEntry(id: x.id, eventID: ev.id, title: x.title, start: s, end: last, time: x.time,
+                                  endTime: x.time.isEmpty ? "" : x.endTime, notes: x.notes, kind: kind, repetition: rule, tipSlug: "")
+            e.original = day
+            out.append(e)
+        }
+        return out.sorted { ($0.start, $0.time) < ($1.start, $1.time) }
+    }
+
+    /// Alle Termine eines Rudels in Vorkommen: Serien samt ihren Ausnahmen, einmalige Termine. Ausnahmen ohne
+    /// (bestehende) Serie zeigt die App nicht – wie Kommentare zu gelöschten Terminen.
+    static func expand(_ events: [DogEvent], today: Day = .today) -> [CalendarEntry] {
+        var bySeries: [String: [DogEvent]] = [:]
+        for e in events { if let (series, _) = e.exceptionOf { bySeries[series, default: []].append(e) } }
+        return events.flatMap { occurrences(of: $0, today: today, exceptions: bySeries[$0.id] ?? []) }
     }
 
     /// Die kleinste Nummer, deren Vorkommen nicht vor `from` liegt (die Schritte wachsen mit der Nummer).
@@ -140,7 +186,7 @@ enum CalendarBuilder {
     }
 
     static func all(events: [DogEvent], seasonal: [SeasonalHint], today: Day = .today) -> [CalendarEntry] {
-        var out = events.flatMap { occurrences(of: $0, today: today) }
+        var out = expand(events, today: today)
         out += seasonal.compactMap(\.entry)
         return out.sorted { ($0.start, $0.time, $0.title) < ($1.start, $1.time, $1.title) }
     }

@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import WidgetKit
 
 /// Widget (iPhone) und Komplikation (Watch): die Woche auf einen Blick, dazu Hitze oder was beim Hund ansteht.
@@ -32,7 +35,15 @@ struct DigestProvider: TimelineProvider {
     }()
 }
 
-private let mandarine = Color(red: 0xEE / 255, green: 0x6A / 255, blue: 0x24 / 255)
+/// Mandarine als Schrift: dunkler im Hellen, damit sie ≥ 4,5:1 erreicht (wie `Palette.accentText` der App).
+/// Die Watch ist immer dunkel.
+#if os(watchOS)
+private let mandarine = Color(red: 0xFF / 255, green: 0x87 / 255, blue: 0x46 / 255)
+#else
+private let mandarine = Color(UIColor { $0.userInterfaceStyle == .dark
+    ? UIColor(red: 0xFF / 255, green: 0x87 / 255, blue: 0x46 / 255, alpha: 1)
+    : UIColor(red: 0xB5 / 255, green: 0x47 / 255, blue: 0x0F / 255, alpha: 1) })
+#endif
 
 struct DigestWidget: Widget {
     var body: some WidgetConfiguration {
@@ -138,8 +149,12 @@ struct DigestWidgetView: View {
     static func dueLine(_ due: WatchLink.Digest.Due, now: Date) -> String {
         let cal = Calendar.current
         let n = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: due.due)).day ?? 0
-        if n < 0 { return String(localized: "\(due.kind), seit \(-n) Tagen fällig") }
-        if n == 0 { return String(localized: "\(due.kind), heute fällig") }
-        return n == 1 ? String(localized: "\(due.kind), in 1 Tag fällig") : String(localized: "\(due.kind), in \(n) Tagen fällig")
+        switch n {
+        case ..<(-1): return String(localized: "\(due.kind), seit \(-n) Tagen fällig")
+        case -1: return String(localized: "\(due.kind), seit gestern fällig")
+        case 0: return String(localized: "\(due.kind), heute fällig")
+        case 1: return String(localized: "\(due.kind), morgen fällig")
+        default: return String(localized: "\(due.kind), in \(n) Tagen fällig")
+        }
     }
 }

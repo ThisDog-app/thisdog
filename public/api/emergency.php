@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Notfallpass verwalten (nur Mitglieder des Rudels).
  *
  *   GET  ?action=status&pack=<id>                 → {active, url, updatedAt, views, lastViewAt}
- *   POST ?action=publish  {pack, card, photo?}    → wie status; legt an oder aktualisiert
+ *   POST ?action=publish  {pack, card, photo?}    → wie status; legt an oder aktualisiert (Hundesitter: nur lost*)
  *   POST ?action=revoke   {pack}                  → {active: false}
  */
 
@@ -38,12 +38,21 @@ try {
 			if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') respond(['error' => 'method_not_allowed'], 405);
 			if (!rate_ok('emergency:' . $accountId, 120)) respond(['error' => 'rate_limited'], 429);
 			$card = is_array($body['card'] ?? null) ? $body['card'] : [];
-			if (trim((string) ($card['name'] ?? '')) === '') respond(['error' => 'name_missing'], 400);
 			$photo = isset($body['photo']) && is_string($body['photo']) ? $body['photo'] : null;
+			// Hundesitter:innen dürfen den Hund als vermisst melden (und das zurücknehmen), aber nicht ändern, was Finder:innen
+			// lesen: Telefonnummer, Name, Hinweise, Foto bleiben, wie Besitzer:innen sie veröffentlicht haben (SRV-05).
+			if (!is_owner($pdo, $packId, $accountId)) {
+				$before = emergency_get($pdo, $packId);
+				if ($before === null) respond(['error' => 'not_owner'], 403);
+				$kept = json_decode((string) $before['payload'], true) ?: [];
+				foreach (['lostSince', 'lostWhere', 'lostNote'] as $k) $kept[$k] = $card[$k] ?? '';
+				respond(emergency_status(emergency_publish($pdo, $packId, $kept, $before['photo'] === null ? null : (string) $before['photo'], $accountId)));
+			}
+			if (trim(str_in($card, 'name')) === '') respond(['error' => 'name_missing'], 400);
 			respond(emergency_status(emergency_publish($pdo, $packId, $card, $photo, $accountId)));
 		case 'revoke':
 			if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') respond(['error' => 'method_not_allowed'], 405);
-			// Sperren macht gedruckte QR-Codes am Halsband wertlos – das entscheiden Besitzer.
+			// Sperren macht gedruckte QR-Codes am Halsband wertlos – das entscheiden Besitzer:innen.
 			if (!is_owner($pdo, $packId, $accountId)) respond(['error' => 'not_owner'], 403);
 			emergency_revoke($pdo, $packId);
 			respond(['active' => false]);

@@ -23,7 +23,7 @@ struct RecoverySheet: View {
                     Text(code)
                         .font(.system(.body, design: .monospaced).weight(.medium))
                         .foregroundStyle(Palette.ink)
-                        .textSelection(.enabled)
+                        // Keine Textauswahl: Das System-Menü legte den Schlüssel ohne Ablauf und geräteübergreifend ab.
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
                         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -37,27 +37,24 @@ struct RecoverySheet: View {
                         Label(copied ? String(localized: "Kopiert") : String(localized: "Kopieren"), icon: copied ? "haken" : "kopieren")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.confirm)
                     Button {
                         printCode()
                     } label: {
                         Label("Ausdrucken", icon: "drucker").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    Text("Niemand außer dir kann ihn ersetzen, auch wir nicht. Und wer ihn hat und in euer Konto kommt, kann eure Daten lesen. Zeig ihn also nur Menschen, denen du deinen Hund anvertrauen würdest.")
+                    .buttonStyle(.secondary)
+                    Text("Niemand außer dir kann ihn ersetzen, auch wir nicht. Und wer ihn hat und in euer Konto kommt, kann eure Daten lesen. Zeig ihn also nur Menschen, denen du deinen Hund anvertrauen würdest. Auf deinen anderen Geräten mit derselben Apple-ID liegt er außerdem im iCloud-Schlüsselbund – auch nach dem Löschen der App.")
                         .font(.footnote)
                         .foregroundStyle(Palette.ink2)
                 }
                 .padding(24)
             }
             .background(Palette.paper)
-            .tint(Palette.accent)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } }
-            }
+            .tint(Palette.accentText)
+            .glassBar { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
         }
+        .privacyCover()
     }
 
     private func printCode() {
@@ -69,4 +66,27 @@ struct RecoverySheet: View {
             text: String(localized: "ThisDog: Wiederherstellungsschlüssel\n\n\(code)\n\nGut aufheben. Falls alle Telefone weg sind, kommst du damit wieder an die Daten deines Hundes."))
         page.present(animated: true) { _, done, _ in if done { onSaved() } }
     }
+}
+
+/// Deckt geheime Inhalte (Wiederherstellungsschlüssel, Einladungs-QR) ab, sobald die App nicht mehr vorn ist –
+/// sonst stünden sie im Bild des App-Umschalters.
+private struct PrivacyCover: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if phase != .active {
+                ZStack {
+                    Rectangle().fill(.ultraThickMaterial)
+                    LineIcon("schluessel", size: 40).foregroundStyle(Palette.ink2)
+                }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+extension View {
+    func privacyCover() -> some View { modifier(PrivacyCover()) }
 }

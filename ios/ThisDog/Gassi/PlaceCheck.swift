@@ -98,6 +98,7 @@ struct PlacePhotos: View {
     @State private var shown: Place.Photo?
     /// Gemeldet: bis zur Entscheidung verborgen, auch hier gleich.
     @State private var reported: Set<Int> = []
+    @State private var reportFailed = false
 
     var body: some View {
         if !photos.isEmpty {
@@ -122,19 +123,35 @@ struct PlacePhotos: View {
                     HStack(spacing: 12) {
                         Menu {
                             ForEach([("person", String(localized: "Person erkennbar")), ("unpassend", String(localized: "Unpassend")), ("falscher_ort", String(localized: "Gehört nicht zu diesem Ort")), ("anderes", String(localized: "Etwas anderes"))], id: \.0) { key, title in
-                                Button(title) { Task { try? await PlaceService.reportPhoto(ph.id, reason: key); reported.insert(ph.id); shown = nil } }
+                                Button(title) {
+                                    Task {
+                                        do {
+                                            try await PlaceService.reportPhoto(ph.id, reason: key)
+                                            reported.insert(ph.id)
+                                            shown = nil
+                                        } catch {
+                                            // Nicht still verbergen: Sonst glaubt man, es sei gemeldet.
+                                            reportFailed = true
+                                        }
+                                    }
+                                }
                             }
                         } label: {
                             Text("Melden").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 14).frame(height: 40).background(.white.opacity(0.18), in: Capsule())
+                                .padding(.horizontal, 14).frame(height: 44).background(.white.opacity(0.18), in: Capsule())
                         }
                         Button { shown = nil } label: {
                             LineIcon("kreuz", size: 22).foregroundStyle(.white)
-                                .frame(width: 40, height: 40).background(.white.opacity(0.18), in: Circle())
+                                .frame(width: 44, height: 44).background(.white.opacity(0.18), in: Circle())
                         }
                         .accessibilityLabel("Schließen")
                     }
                     .padding(20)
+                }
+                .alert(String(localized: "Nicht gemeldet"), isPresented: $reportFailed) {
+                    Button(String(localized: "OK"), role: .cancel) {}
+                } message: {
+                    Text("Prüf die Verbindung und versuch es noch einmal.")
                 }
             }
         }
@@ -213,6 +230,10 @@ struct CheckSheet: View {
     @State private var message: String?
     @State private var faceSlot: String?
     @State private var faceImage: UIImage?
+    @State private var confirmsDiscard = false
+
+    /// Angetippte Antworten oder Fotos vom Ort: Die gingen beim Schließen verloren.
+    private var hasChanges: Bool { !answers.isEmpty || !photos.isEmpty }
 
     private static let slots = [String(localized: "Eingang"), String(localized: "Fläche"), String(localized: "Besonderes")]
     private var distance: Double? { recorder.here.map { Track.distance($0, place.coordinate) } }
@@ -254,7 +275,7 @@ struct CheckSheet: View {
                                         RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                                         LineIcon("kamera", size: 27).foregroundStyle(Palette.accent).frame(maxHeight: .infinity)
                                     }
-                                    Text(slot).font(.caption.weight(.semibold)).foregroundStyle(photos[slot] == nil ? Palette.accent : .white).padding(.bottom, 6)
+                                    Text(slot).font(.caption.weight(.semibold)).foregroundStyle(photos[slot] == nil ? Palette.accentText : .white).padding(.bottom, 6)
                                 }
                                 .frame(height: 84).frame(maxWidth: .infinity)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -263,13 +284,13 @@ struct CheckSheet: View {
                         }
                     }
                 }
-                if let message { Section { Text(message).foregroundStyle(Palette.kind(.health)) } }
+                if let message { Section { Text(message).foregroundStyle(Palette.danger) } }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(String(localized: "Vor Ort prüfen")) {
-                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Sichern"), disabled: saving || !complete || !near) { save() }
+                BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: saving || !complete || !near) { Task { await save() } }
             }
             .sheet(item: Binding(get: { camera.map { Slot(name: $0) } }, set: { camera = $0?.name })) { slot in
                 CameraPicker { img in
@@ -277,7 +298,15 @@ struct CheckSheet: View {
                 }.ignoresSafeArea()
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        // Sichern geht erst vollständig und vor Ort; sonst bleibt die Prüfung offen und zeigt, was fehlt.
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, wording: .check, save: {
+            guard complete, near else {
+                message = near ? String(localized: "Es fehlen noch Antworten oder Fotos.") : String(localized: "Zu weit vom Ort entfernt.")
+                return false
+            }
+            return await save()
+        }) { dismiss() }
         .confirmationDialog("Auf dem Foto ist ein Gesicht zu sehen.", isPresented: Binding(get: { faceSlot != nil }, set: { if !$0 { faceSlot = nil } }), titleVisibility: .visible) {
             Button("Trotzdem verwenden") { if let s = faceSlot { photos[s] = faceImage }; faceSlot = nil }
             Button("Neues Foto", role: .cancel) { let s = faceSlot; faceSlot = nil; camera = s }
@@ -286,28 +315,30 @@ struct CheckSheet: View {
 
     private struct Slot: Identifiable { let name: String; var id: String { name } }
 
-    private func save() {
-        guard let here = recorder.here, let id = place.serverID else { return }
+    @discardableResult
+    private func save() async -> Bool {
+        guard !saving, let here = recorder.here, let id = place.serverID else { return false }
         saving = true; message = nil
+        defer { saving = false }
         let a = Dictionary(uniqueKeysWithValues: answers.map { ($0.key.rawValue, $0.value) })
         let jpegs = Self.slots.compactMap { photos[$0].flatMap(PlaceService.jpeg) }
-        Task {
-            do {
-                let cid = try await PlaceService.check(id, answers: a, lat: here.latitude, lon: here.longitude, at: Date())
-                for (slot, d) in zip(Self.slots, jpegs) { try? await PlaceService.uploadPhoto(id, jpeg: d, label: slot, check: cid) }
-                onDone(String(localized: "Geprüft. Die Angaben und Fotos sind jetzt zu sehen."))
-                dismiss()
-            } catch Api.Failure.offline {
-                CheckQueue.add(place: place, answers: a, at: here, photos: jpegs)
-                onDone(String(localized: "Ohne Netz gesichert. Die Prüfung geht raus, sobald du wieder online bist."))
-                dismiss()
-            } catch Api.Failure.server("too_far") {
-                message = String(localized: "Zu weit vom Ort entfernt.")
-            } catch {
-                message = String(localized: "Nicht gesichert. Versuche es noch einmal.")
-            }
-            saving = false
+        do {
+            let cid = try await PlaceService.check(id, answers: a, lat: here.latitude, lon: here.longitude, at: Date())
+            for (slot, d) in zip(Self.slots, jpegs) { try? await PlaceService.uploadPhoto(id, jpeg: d, label: slot, check: cid) }
+            onDone(String(localized: "Geprüft. Die Angaben und Fotos sind jetzt zu sehen."))
+            dismiss()
+            return true
+        } catch Api.Failure.offline {
+            CheckQueue.add(place: place, answers: a, at: here, photos: jpegs)
+            onDone(String(localized: "Ohne Netz gesichert. Die Prüfung geht raus, sobald du wieder online bist."))
+            dismiss()
+            return true
+        } catch Api.Failure.server("too_far") {
+            message = String(localized: "Zu weit vom Ort entfernt.")
+        } catch {
+            message = String(localized: "Nicht gesichert. Versuche es noch einmal.")
         }
+        return false
     }
 }
 
@@ -331,8 +362,8 @@ struct MyChecksScreen: View {
                     ForEach(checks) { c in
                         let (label, color): (String, Color) = switch c.status {
                         case "ok": (String(localized: "Freigegeben"), Palette.verdict(.ok))
-                        case "rejected": (String(localized: "Abgelehnt"), Palette.kind(.health))
-                        default: (String(localized: "Wartet auf Freigabe"), Palette.accent)
+                        case "rejected": (String(localized: "Abgelehnt"), Palette.danger)
+                        default: (String(localized: "Wartet auf Freigabe"), Palette.accentText)
                         }
                         row(c.name.isEmpty ? c.place : c.name,
                             "\(Date(timeIntervalSince1970: c.at).formatted(date: .abbreviated, time: .shortened)), \(c.photos) \(c.photos == 1 ? "Foto" : "Fotos")", label, color)
@@ -348,7 +379,7 @@ struct MyChecksScreen: View {
                 checks = (try? await PlaceService.mine().checks) ?? []
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
     }
 
     private func row(_ title: String, _ sub: String, _ status: String, _ color: Color) -> some View {

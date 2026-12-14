@@ -23,6 +23,10 @@ data class Walk(
     val meters: Double,
     val path: String,
     val notes: String = "",
+    /** Pipi, Kot, Erbrochen, Durchfall unterwegs (ältere Runden: keine). */
+    val marks: List<WalkMark> = emptyList(),
+    /** Nachgetragen statt aufgezeichnet: keine Strecke, keine Karte. */
+    val manual: Boolean = false,
     override val u: Double = 0.0,
 ) : SyncedItem {
     override fun stamped(u: Double) = copy(u = u)

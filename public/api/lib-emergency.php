@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Der Notfallpass eines Hundes: was auf der Seite hinter dem QR-Code steht.
  *
- * Die App schickt eine Momentaufnahme (Name, Rasse, Chip, Kontakte, Tierarzt,
+ * Die App schickt eine Momentaufnahme (Name, Rasse, Chip, Kontakte, Tierärzt:in,
  * Wichtiges, Foto). Nur diese Felder kommen an, jedes in der Länge begrenzt;
  * alles andere aus dem Rudel bleibt, wo es ist. Der Schlüssel in der Adresse
  * ist zufällig (128 Bit) – wer ihn nicht vom QR-Code hat, findet die Seite nicht.
@@ -17,7 +17,7 @@ const EMERGENCY_FIELDS = [
 	'name' => 60, 'breed' => 80, 'sex' => 20, 'age' => 40, 'chip' => 40,
 	'ownerName' => 80, 'ownerPhone' => 40, 'vetName' => 120, 'vetPhone' => 40,
 	'important' => 600, 'meds' => 600, 'note' => 600,
-	// Entlaufen: seit wann („JJJJ-MM-TTTHH:MM“, Ortszeit), wo zuletzt gesehen, was ein Finder wissen sollte.
+	// Entlaufen: seit wann („JJJJ-MM-TTTHH:MM“, Ortszeit), wo zuletzt gesehen, was Finder:innen wissen sollten.
 	'lostSince' => 20, 'lostWhere' => 200, 'lostNote' => 600,
 ];
 /** Das Foto: dasselbe kleine JPEG wie der Avatar (Base64). */
@@ -33,7 +33,8 @@ function emergency_clean(array $card): array
 {
 	$out = [];
 	foreach (EMERGENCY_FIELDS as $key => $max) {
-		$v = trim((string) ($card[$key] ?? ''));
+		$v = $card[$key] ?? '';
+		$v = is_string($v) || is_int($v) || is_float($v) ? trim((string) $v) : '';
 		$out[$key] = mb_substr($v, 0, $max);
 	}
 	return $out;
@@ -74,7 +75,7 @@ function emergency_publish(PDO $pdo, int $packId, array $card, ?string $photo, ?
 	if (!$wasLost && $clean['lostSince'] !== '') {
 		$name = $clean['name'] !== '' ? $clean['name'] : 'Euer Hund';
 		$where = $clean['lostWhere'] !== '' ? ' Zuletzt gesehen: ' . $clean['lostWhere'] . '.' : '';
-		notify_pack_alert($pdo, $packId, 'notfall', ['title' => "$name wird vermisst", 'body' => "$name ist entlaufen.$where"], $byAccount, true);
+		notify_pack_alert($pdo, $packId, 'notfall', ['title' => "$name wird vermisst", 'body' => "$name ist entlaufen.$where"], $byAccount, true, 'entlaufen');
 	}
 	return emergency_get($pdo, $packId);
 }
@@ -113,5 +114,5 @@ function emergency_viewed(PDO $pdo, array $row): void
 	$card = json_decode((string) $row['payload'], true) ?: [];
 	$name = (string) ($card['name'] ?? '') ?: 'Dein Hund';
 	notify_pack_alert($pdo, (int) $row['pack_id'], 'notfall',
-		['title' => 'Notfallpass geöffnet', 'body' => "Gerade hat jemand den Notfallpass von $name aufgerufen."], null, true);
+		['title' => 'Notfallpass geöffnet', 'body' => "Gerade hat jemand den Notfallpass von $name aufgerufen."], null, true, 'notfallpass');
 }

@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Der Notfallpass hinter dem QR-Code (thisdog.app/notfall/<Schlüssel>).
  *
  * Wer einen Hund gefunden hat, scannt den Code am Halsband und sieht ohne App
- * und ohne Anmeldung, wen er anrufen soll. Die Seite zeigt nur, was die Halter
+ * und ohne Anmeldung, wen es anzurufen gilt. Die Seite zeigt nur, was die Halter:innen
  * in der App freigegeben haben. Sie wird nicht von Suchmaschinen erfasst.
  */
 require_once __DIR__ . '/api/lib.php';
@@ -15,6 +15,8 @@ require_once __DIR__ . '/api/lib-emergency.php';
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
+// Tiefenverteidigung gegen eingeschleustes Skript: nur Eigenes, keine fremden Rahmen, Formulare nur hierher (SRV-31).
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('X-Robots-Tag: noindex, nofollow');
 
 $row = null;
@@ -110,7 +112,7 @@ if ($lost) {
 	<div class="gone">
 		<span class="tag"><b aria-hidden="true">✱</b>Notfallpass</span>
 		<h1>Dieser Notfallpass ist nicht aktiv.</h1>
-		<p class="lead">Die Halter haben ihn gesperrt oder ersetzt. Wenn du einen Hund gefunden hast, hilft jede Tierarztpraxis oder das Tierheim: Sie können den Chip auslesen.</p>
+		<p class="lead">Die Halter:innen haben ihn gesperrt oder ersetzt. Wenn du einen Hund gefunden hast, hilft jede Tierarztpraxis oder das Tierheim: Sie können den Chip auslesen.</p>
 	</div>
 <?php else: ?>
 	<span class="tag"><b aria-hidden="true">✱</b><?= $lost ? 'Vermisst' : 'Notfallpass' ?></span>
@@ -145,7 +147,7 @@ if ($lost) {
 	<section>
 		<?php if (($c['chip'] ?? '') !== ''): ?><div class="row"><div class="label">Chipnummer</div><div class="value chip"><?= $h('chip') ?></div></div><?php endif; ?>
 		<?php if (($c['vetName'] ?? '') !== '' || $tel('vetPhone') !== ''): ?>
-			<div class="row"><div class="label">Tierarzt</div><div class="value"><?= $h('vetName') ?></div>
+			<div class="row"><div class="label">Tierärzt:in</div><div class="value"><?= $h('vetName') ?></div>
 			<?php if ($tel('vetPhone') !== ''): ?><a href="tel:<?= $tel('vetPhone') ?>"><?= $h('vetPhone') ?> anrufen</a><?php endif; ?></div>
 		<?php endif; ?>
 		<?php if (($c['note'] ?? '') !== ''): ?><div class="row"><div class="label">Hinweis</div><div class="value"><?= $h('note') ?></div></div><?php endif; ?>

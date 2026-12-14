@@ -14,11 +14,12 @@ protocol SyncedItem: Codable, Identifiable, Sendable where ID == String {
 extension DogEvent: SyncedItem { static let kind = "event" }
 extension Walk: SyncedItem { static let kind = "walk" }
 
-/// Die Daten des Hundes auf diesem Gerät. Gespeichert als eine JSON-Datei im Format der Web-App,
-/// damit der Abgleich (`api/sync.php`) dieselben Datensätze bekommt.
+/// Die Daten eines Hundes auf diesem Gerät – genau ein Rudel. Gespeichert als eine JSON-Datei im Format der
+/// Web-App, damit der Abgleich (`api/sync.php`) dieselben Datensätze bekommt. Wer mehrere Hunde hat (eigene,
+/// als Hundesitter:in), hat mehrere davon; `Dogs` hält sie zusammen.
 @MainActor
 @Observable
-final class DogStore {
+final class DogStore: Identifiable {
     private(set) var events: [DogEvent] = []
     private(set) var walks: [Walk] = []
     /// Höchstens ein Eintrag – das Profil läuft durch dieselbe Maschine wie die Listen.
@@ -34,8 +35,22 @@ final class DogStore {
     private(set) var avatars: [Avatar] = []
     private(set) var friendKeys: [FriendKey] = []
     private(set) var checkIns: [CheckIn] = []
+    /// Der Alltag: Füttern und Gaben, Übergabe (höchstens ein Eintrag), Läufigkeiten, Dokumente, Berichte.
+    private(set) var cares: [Care] = []
+    private(set) var handovers: [Handover] = []
+    private(set) var heats: [HeatCycle] = []
+    private(set) var documents: [DogDocument] = []
+    private(set) var reports: [Report] = []
+    /// Abstimmung am Termin: wer ein Vorkommen übernimmt, Kommentare (siehe `EventTalk.swift`).
+    private(set) var takes: [EventTake] = []
+    private(set) var comments: [EventComment] = []
+    /// Im Feed: Reaktionen und Kommentare zu Berichten, Runden und Versorgung (siehe `FeedTalk.swift`).
+    private(set) var reactions: [Reaction] = []
+    private(set) var replies: [Reply] = []
     /// Entschlüsselte Bilder, nach Datensatz und Stand.
     @ObservationIgnored private var avatarCache: [String: (u: Double, image: UIImage)] = [:]
+    /// Dokumente und Berichte, dekodiert – sie sind groß, und die Listen zeigen viele davon.
+    @ObservationIgnored private var imageCache: [String: (u: Double, image: UIImage)] = [:]
     private(set) var tips: [Tip] = []
     /// Lebensmittel aus dem Inhaltsspeicher – mitgeliefert, vom Server aktualisierbar.
     private(set) var foods: [Food] = []
@@ -56,8 +71,10 @@ final class DogStore {
     /// Nur bei Änderungen auf diesem Gerät – sie lösen einen Abgleich aus, eingehende nicht.
     @ObservationIgnored var onLocalChange: (() -> Void)?
 
-    @ObservationIgnored let content = ContentStore()
-    @ObservationIgnored private let file: URL
+    @ObservationIgnored let content: ContentStore
+    @ObservationIgnored let file: URL
+    /// Bleibt, solange es die Datei gibt – auch wenn der Hund das Rudel wechselt.
+    nonisolated var id: String { file.lastPathComponent }
 
     private struct Saved: Codable {
         var events: [DogEvent] = []
@@ -74,6 +91,15 @@ final class DogStore {
         var avatars: [Avatar]?
         var friendKeys: [FriendKey]?
         var checkIns: [CheckIn]?
+        var cares: [Care]?
+        var handovers: [Handover]?
+        var heats: [HeatCycle]?
+        var documents: [DogDocument]?
+        var reports: [Report]?
+        var takes: [EventTake]?
+        var comments: [EventComment]?
+        var reactions: [Reaction]?
+        var replies: [Reply]?
         var graves: [String: Double] = [:]
         var packID: Int?
         var rev: Int?
@@ -81,10 +107,43 @@ final class DogStore {
         var changedBy: [String: Int]?
     }
 
-    init(file: URL = URL.applicationSupportDirectory.appending(path: "thisdog.json")) {
+    /// Liest die Datei Eintrag für Eintrag: Ein einzelner unlesbarer Eintrag (geänderter Typ nach einem Update) kostet nur
+    /// ihn, nicht den ganzen Hund. Ist die Datei gar nicht zu lesen, bleibt eine Kopie liegen, bevor sie überschrieben wird.
+    private static func load(_ data: Data, file: URL) -> Saved? {
+        if let saved = try? JSONDecoder().decode(Saved.self, from: data) { return saved }
+        guard let raw = try? JSONDecoder().decode([String: JSONValue].self, from: data) else {
+            backup(file)
+            return nil
+        }
+        func list<T: Decodable>(_ key: String) -> [T]? {
+            guard case .array(let items)? = raw[key] else { return nil }
+            return items.compactMap { try? $0.decode(T.self) }
+        }
+        func value<T: Decodable>(_ key: String) -> T? { try? raw[key]?.decode(T.self) }
+        backup(file)
+        return Saved(events: list("events") ?? [], walks: list("walks"), profiles: list("profiles"), weights: list("weights"),
+                     vaccinations: list("vaccinations"), dewormings: list("dewormings"), meds: list("meds"), notes: list("notes"),
+                     toolSettings: list("toolSettings"), favorites: list("favorites"), tipChecks: list("tipChecks"), avatars: list("avatars"),
+                     friendKeys: list("friendKeys"), checkIns: list("checkIns"), cares: list("cares"), handovers: list("handovers"),
+                     heats: list("heats"), documents: list("documents"), reports: list("reports"), takes: list("takes"),
+                     comments: list("comments"), reactions: list("reactions"), replies: list("replies"), graves: value("graves") ?? [:], packID: value("packID"), rev: value("rev"),
+                     dirty: value("dirty"), changedBy: value("changedBy"))
+    }
+
+    /// Eine Kopie der Datei neben ihr („…-defekt-<Zeit>.json“), damit nichts verloren ist, wenn ein Update sie nicht lesen kann.
+    private static func backup(_ file: URL) {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let copy = file.deletingPathExtension().appendingPathExtension("defekt-\(stamp).json")
+        try? FileManager.default.copyItem(at: file, to: copy)
+    }
+
+    /// `sharing`: Inhalte (Tipps, Lebensmittel, Hinweise) von einem schon geladenen Hund übernehmen, statt sie für
+    /// jeden Hund noch einmal zu lesen.
+    init(file: URL = URL.applicationSupportDirectory.appending(path: "thisdog.json"), sharing other: DogStore? = nil) {
         self.file = file
+        content = other?.content ?? ContentStore()
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+        if let data = try? Data(contentsOf: file), let saved = Self.load(data, file: file) {
             events = saved.events
             walks = saved.walks ?? []
             profiles = saved.profiles ?? []
@@ -99,15 +158,39 @@ final class DogStore {
             avatars = saved.avatars ?? []
             friendKeys = saved.friendKeys ?? []
             checkIns = saved.checkIns ?? []
+            cares = saved.cares ?? []
+            handovers = saved.handovers ?? []
+            heats = saved.heats ?? []
+            documents = saved.documents ?? []
+            reports = saved.reports ?? []
+            takes = saved.takes ?? []
+            comments = saved.comments ?? []
+            reactions = saved.reactions ?? []
+            replies = saved.replies ?? []
             graves = saved.graves
             packID = saved.packID
             rev = saved.rev ?? 0
             dirty = saved.dirty ?? []
             changedBy = saved.changedBy ?? [:]
         }
-        seasonal = content.seasonalHints()
-        loadFoods()
-        loadTips()
+        if let other {
+            seasonal = other.seasonal
+            foods = other.foods
+            foodSearch = other.foodSearch
+            tips = other.tips
+        } else {
+            seasonal = content.seasonalHints()
+            loadFoods()
+            loadTips()
+        }
+    }
+
+    /// Die Inhalte eines anderen Hundes übernehmen, nachdem dieser sie neu geladen hat.
+    func takeContent(from other: DogStore) {
+        seasonal = other.seasonal
+        foods = other.foods
+        foodSearch = other.foodSearch
+        tips = other.tips
     }
 
     private func loadTips() {
@@ -139,7 +222,21 @@ final class DogStore {
     }
 
     var entries: [CalendarEntry] {
-        CalendarBuilder.all(events: events, seasonal: seasonal) + CalendarBuilder.dogEntries(profile: profile, dues: dues)
+        CalendarBuilder.all(events: events, seasonal: seasonal) + CalendarBuilder.dogEntries(profile: profile, dues: dues) + heatEntries
+    }
+
+    /// Was nur zu diesem Hund gehört: Termine, Geburtstag, Fälligkeiten, Läufigkeit – ohne die Hinweise für alle.
+    var ownEntries: [CalendarEntry] {
+        CalendarBuilder.all(events: events, seasonal: []) + CalendarBuilder.dogEntries(profile: profile, dues: dues) + heatEntries
+    }
+
+    /// Läufigkeiten gibt es nur bei Hündinnen; bei einem Rüden blieben alte Einträge sonst im Kalender stehen.
+    var heatEntries: [CalendarEntry] { profile.sex == "f" ? HeatForecast.entries(heats) : [] }
+
+    /// Nichts eingetragen: kein Name, keine Termine, Runden oder Gesundheitsdaten.
+    var isEmpty: Bool {
+        !hasProfile && events.isEmpty && walks.isEmpty && weights.isEmpty && vaccinations.isEmpty && dewormings.isEmpty
+            && meds.isEmpty && notes.isEmpty && checkIns.isEmpty && cares.isEmpty && reports.isEmpty && documents.isEmpty && heats.isEmpty
     }
 
     // MARK: Bilder
@@ -161,6 +258,147 @@ final class DogStore {
         }
     }
 
+    /// Setzt ein Bild aus dem gewählten Ausschnitt (Zuschneiden-Blatt). `false`, wenn sich kein JPEG machen ließ.
+    @discardableResult
+    func setAvatar(_ id: String, image: UIImage, crop: CGRect) -> Bool {
+        guard let jpeg = Avatar.prepare(image, crop: crop) else { return false }
+        upsert(Avatar(id: id, jpeg: jpeg), \.avatars)
+        return true
+    }
+
+    /// Ein Bild aus einem Dokument oder Bericht, zwischengespeichert nach Datensatz und Stand.
+    func image(key: String, u: Double, base64: String) -> UIImage? {
+        if let hit = imageCache[key], hit.u == u { return hit.image }
+        guard !base64.isEmpty, let data = Data(base64Encoded: base64), let image = UIImage(data: data) else { return nil }
+        imageCache[key] = (u, image)
+        return image
+    }
+
+    func image(of d: DogDocument) -> UIImage? { image(key: "doc:\(d.id)", u: d.u, base64: d.jpeg) }
+    func image(of r: Report) -> UIImage? { image(key: "report:\(r.id)", u: r.u, base64: r.jpeg) }
+
+    // MARK: Alltag
+
+    var handover: Handover { handovers.first ?? Handover() }
+    func save(_ h: Handover) { upsert(h, \.handovers) }
+
+    func care(id: String) -> Care? { cares.first { $0.id == id } }
+    func save(_ c: Care) { upsert(c, \.cares) }
+    func deleteCare(id: String) { remove(Care.self, id: id, \.cares) }
+
+    /// Die Kennung der Mahlzeit `index` des Plans: aus ihrer Uhrzeit, bei gleicher Uhrzeit mit laufender Nummer.
+    func mealID(_ index: Int, on day: Day = .today) -> String {
+        let meals = handover.meals
+        guard meals.indices.contains(index) else { return Care.legacyMealID(day, index) }
+        let clock = Care.normalizedClock(meals[index].time)
+        let occurrence = meals[...index].filter { Care.normalizedClock($0.time) == clock }.count
+        return Care.mealID(day, time: meals[index].time, occurrence: occurrence)
+    }
+
+    /// Ist die Mahlzeit `index` des Plans erledigt? Der Eintrag mit der Kennung aus der Uhrzeit – oder, von älteren
+    /// Fassungen, der alte Eintrag an ihrer jetzigen Stelle.
+    func mealCare(_ index: Int, on day: Day = .today) -> Care? {
+        care(id: mealID(index, on: day)) ?? care(id: Care.legacyMealID(day, index))
+    }
+
+    /// Die Mahlzeit `index` des Plans: abhaken oder, wenn schon erledigt, zurücknehmen. Geschrieben wird nur die neue
+    /// Kennung; beim Zurücknehmen verschwindet auch ein alter Eintrag, wenn er es war.
+    func toggleMeal(_ index: Int, on day: Day = .today) {
+        let id = mealID(index, on: day)
+        if let done = mealCare(index, on: day) {
+            deleteCare(id: done.id)
+            return
+        }
+        let slot = handover.meals.indices.contains(index) ? handover.meals[index].time : ""
+        save(Care(id: id, d: day.iso, what: Care.feed, slot: slot))
+    }
+
+    /// Gefüttert, ohne Plan oder zusätzlich zum Plan. Gibt die Kennung zurück (für „Rückgängig“).
+    @discardableResult
+    func feed(on day: Day = .today) -> String {
+        let id = Care.extraFeedID(day)
+        save(Care(id: id, d: day.iso, what: Care.feed))
+        return id
+    }
+
+    /// Alle Fütterungen eines Tages, laut Plan und zusätzlich.
+    func feeds(on day: Day = .today) -> [Care] { cares.filter { $0.d == day.iso && $0.what == Care.feed } }
+
+    /// Eine Gabe abhaken oder zurücknehmen. `given`: nur abhaken (Mitteilung „Gegeben“, zweimal getippt bleibt gegeben).
+    func toggleDose(_ med: String, slot: String, on day: Day = .today, given: Bool? = nil) {
+        let id = Care.medID(day, med: med, slot: slot)
+        let done = care(id: id) != nil
+        if done, given != true { deleteCare(id: id) } else if !done, given != false {
+            save(Care(id: id, d: day.iso, what: Care.med, slot: slot, medID: med))
+        }
+    }
+
+    func save(_ h: HeatCycle) { upsert(h, \.heats) }
+    func deleteHeat(id: String) { remove(HeatCycle.self, id: id, \.heats) }
+    func save(_ d: DogDocument) { upsert(d, \.documents) }
+    func deleteDocument(id: String) { remove(DogDocument.self, id: id, \.documents) }
+    func save(_ r: Report) { upsert(r, \.reports) }
+    func deleteReport(id: String) { remove(Report.self, id: id, \.reports) }
+
+    // MARK: Feed: Reaktionen und Kommentare
+
+    func reactions(on item: FeedRef) -> [Reaction] { reactions.filter { $0.on == item.key } }
+    func replies(on item: FeedRef) -> [Reply] { replies.filter { $0.on == item.key }.sorted { $0.at < $1.at } }
+    func reaction(on item: FeedRef, by who: Int) -> Reaction? { reactions.first { $0.id == Reaction.id(on: item, who: who) } }
+
+    /// Reagieren: Dasselbe Emoji noch einmal nimmt die Reaktion zurück, ein anderes ersetzt sie – je Person eine.
+    func react(on item: FeedRef, who: Int, emoji: String) {
+        if let mine = reaction(on: item, by: who), mine.emoji == emoji {
+            remove(Reaction.self, id: mine.id, \.reactions)
+        } else {
+            upsert(Reaction(on: item, who: who, emoji: emoji), \.reactions)
+        }
+    }
+
+    func save(_ r: Reply) { upsert(r, \.replies) }
+    func deleteReply(id: String) { remove(Reply.self, id: id, \.replies) }
+
+    /// Den Zeitpunkt einer Versorgung ändern – auch den Tag. Die Kennung hängt am Tag (zwei Geräte, die dieselbe Mahlzeit
+    /// abhaken, schreiben denselben Datensatz); ein anderer Tag ist darum ein neuer Datensatz, der alte wird gelöscht.
+    /// Gibt die Kennung danach zurück.
+    @discardableResult
+    func move(_ c: Care, to at: Date, note: String) -> String {
+        let day = Day(date: at)
+        var e = c
+        e.at = at.timeIntervalSince1970 * 1000
+        e.note = note
+        guard day.iso != c.d else {
+            if e != c { save(e) }
+            return c.id
+        }
+        e.d = day.iso
+        e.id = c.what == Care.med ? Care.medID(day, med: c.medID, slot: c.slot)
+            : c.slot.isEmpty ? Care.extraFeedID(day) : Care.mealID(day, time: c.slot)
+        // Am Zieltag gibt es diese Mahlzeit schon: dann zusätzlich statt laut Plan, sonst überschriebe sie die andere.
+        if care(id: e.id) != nil { e.id = Care.extraFeedID(day); e.slot = "" }
+        save(e)
+        deleteCare(id: c.id)
+        return e.id
+    }
+
+    /// Nachtragen: gefüttert oder gegeben zu einem früheren Zeitpunkt. `meal`: die Uhrzeit der Mahlzeit laut Plan, `med`
+    /// und `slot` bei einer Gabe. Ist die Mahlzeit bzw. Gabe an dem Tag schon abgehakt, wird zusätzlich gefüttert.
+    @discardableResult
+    func addCare(at: Date, what: String, meal: String = "", med: String = "", slot: String = "", note: String = "") -> String {
+        let day = Day(date: at)
+        var c: Care
+        if what == Care.med {
+            c = Care(id: Care.medID(day, med: med, slot: slot), d: day.iso, what: Care.med, slot: slot, at: at.timeIntervalSince1970 * 1000, medID: med)
+        } else if !meal.isEmpty, care(id: Care.mealID(day, time: meal)) == nil {
+            c = Care(id: Care.mealID(day, time: meal), d: day.iso, what: Care.feed, slot: meal, at: at.timeIntervalSince1970 * 1000)
+        } else {
+            c = Care(id: Care.extraFeedID(day), d: day.iso, what: Care.feed, at: at.timeIntervalSince1970 * 1000)
+        }
+        c.note = note
+        save(c)
+        return c.id
+    }
+
     // MARK: Hundefreunde
 
     func friendKey(invite: String) -> FriendKey? { friendKeys.first { $0.id == invite } }
@@ -176,9 +414,153 @@ final class DogStore {
 
     // MARK: Termine
 
-    func save(_ event: DogEvent) { upsert(event, \.events) }
+    func save(_ event: DogEvent) {
+        // Ein einmaliger Termin wird verschoben: Wer ihn übernommen hat, zieht mit – die Übernahme hängt am Beginn-Tag.
+        if let old = self.event(id: event.id), old.repetition.isEmpty, event.repetition.isEmpty,
+           let from = old.startDay, let to = event.startDay, from != to,
+           let take = takes.first(where: { $0.id == EventTake.id(eventID: event.id, day: from) }) {
+            remove(EventTake.self, id: take.id, \.takes)
+            upsert(EventTake(eventID: event.id, day: to, who: take.who), \.takes)
+        }
+        upsert(event, \.events)
+    }
     func delete(id: String) { remove(DogEvent.self, id: id, \.events) }
     func event(id: String) -> DogEvent? { events.first { $0.id == id } }
+
+    // MARK: Serien: ein Vorkommen, alle folgenden, alle
+
+    /// Die Ausnahmen einer Serie: abgesagte und einzeln geänderte Vorkommen.
+    func exceptions(of series: DogEvent) -> [DogEvent] { events.filter { $0.exceptionOf?.series == series.id } }
+
+    /// Die Ausnahme für das Vorkommen `day` (Tag laut Regel), falls es eine gibt.
+    func exception(of series: DogEvent, on day: Day) -> DogEvent? { event(id: DogEvent.exceptionID(series: series.id, day: day)) }
+
+    /// Wie das Vorkommen `day` der Serie gerade aussieht: einzeln geändert oder so, wie die Regel es vorgibt.
+    func shown(_ series: DogEvent, on day: Day) -> DogEvent {
+        if let x = exception(of: series, on: day), !x.isCancelled { return x }
+        return series.occurrence(on: day)
+    }
+
+    /// „Nur dieser Termin“: Das Vorkommen `day` bekommt die Daten von `edited` (Tag, Uhrzeit, Titel, Notiz).
+    func saveOccurrence(_ edited: DogEvent, of series: DogEvent, on day: Day) {
+        var x = edited
+        x.id = DogEvent.exceptionID(series: series.id, day: day)
+        x.repetition = ""
+        x.repeatUntil = ""
+        upsert(x, \.events)
+    }
+
+    /// „Nur diesen Termin absagen“. Übernahme und Kommentare bleiben liegen (ohne Vorkommen zeigt sie niemand).
+    func cancelOccurrence(of series: DogEvent, on day: Day) {
+        upsert(series.cancellation(on: day), \.events)
+    }
+
+    /// „Dieser und alle folgenden“: Die Serie endet am Tag davor, ab `day` gilt eine neue mit den Daten von `edited`.
+    /// Übernahmen, Kommentare und Ausnahmen ab `day` ziehen mit (um so viele Tage, wie der Beginn verschoben wurde).
+    /// Am ersten Vorkommen ist das dasselbe wie „Alle Termine“.
+    func saveFollowing(_ edited: DogEvent, of series: DogEvent, from day: Day) {
+        guard let first = series.startDay, day > first else { return saveAll(edited, of: series, at: day) }
+        if let x = exception(of: series, on: day) { remove(DogEvent.self, id: x.id, \.events) }
+        var old = series
+        old.repeatUntil = day.adding(days: -1).iso
+        var next = edited
+        next.id = DogEvent.newID()
+        upsert(old, \.events)
+        upsert(next, \.events)
+        moveTalk(from: series.id, to: next.id, since: day, by: day.days(until: next.startDay ?? day))
+    }
+
+    /// „Alle Termine“: Die ganze Serie bekommt die Daten von `edited`; wurde das Vorkommen `day` verschoben, wandert
+    /// der Beginn der Serie um dieselben Tage (und mit ihm Übernahmen, Kommentare und Ausnahmen).
+    func saveAll(_ edited: DogEvent, of series: DogEvent, at day: Day) {
+        if let x = exception(of: series, on: day) { remove(DogEvent.self, id: x.id, \.events) }
+        let shift = day.days(until: edited.startDay ?? day)
+        var all = edited
+        all.id = series.id
+        if let s = series.startDay, let e = edited.startDay {
+            let begin = s.adding(days: shift)
+            all.start = begin.iso
+            all.end = edited.endDay.map { $0 > e ? begin.adding(days: e.days(until: $0)).iso : "" } ?? ""
+        }
+        upsert(all, \.events)
+        if shift != 0, let s = series.startDay { moveTalk(from: series.id, to: series.id, since: s, by: shift) }
+    }
+
+    /// „Dieser und alle folgenden“ löschen: Die Serie endet am Tag davor. Am ersten Vorkommen: die ganze Serie.
+    func deleteFollowing(of series: DogEvent, from day: Day) {
+        guard let first = series.startDay, day > first else { return deleteSeries(series) }
+        var old = series
+        old.repeatUntil = day.adding(days: -1).iso
+        upsert(old, \.events)
+        for x in exceptions(of: series) where (x.exceptionOf?.day ?? day) >= day { remove(DogEvent.self, id: x.id, \.events) }
+    }
+
+    /// Die ganze Serie samt ihren Ausnahmen löschen.
+    func deleteSeries(_ series: DogEvent) {
+        for x in exceptions(of: series) { remove(DogEvent.self, id: x.id, \.events) }
+        remove(DogEvent.self, id: series.id, \.events)
+    }
+
+    /// Übernahmen, Kommentare und Ausnahmen der Serie `from` ab dem Tag `since` an die Serie `to` hängen, ihre Tage um
+    /// `shift` verschoben. Kommentare für die ganze Serie (ohne Tag) bleiben, wo sie sind.
+    private func moveTalk(from: String, to: String, since: Day, by shift: Int) {
+        guard from != to || shift != 0 else { return }
+        for t in takes where t.eventID == from {
+            guard let d = Day(iso: t.d), d >= since else { continue }
+            remove(EventTake.self, id: t.id, \.takes)
+            upsert(EventTake(eventID: to, day: d.adding(days: shift), who: t.who), \.takes)
+        }
+        for c in comments where c.eventID == from {
+            guard let d = Day(iso: c.d), d >= since else { continue }
+            var moved = c
+            moved.eventID = to
+            moved.d = d.adding(days: shift).iso
+            upsert(moved, \.comments)
+        }
+        for x in events {
+            guard let (series, d) = x.exceptionOf, series == from, d >= since else { continue }
+            remove(DogEvent.self, id: x.id, \.events)
+            var moved = x
+            moved.id = DogEvent.exceptionID(series: to, day: d.adding(days: shift))
+            upsert(moved, \.events)
+        }
+    }
+
+    // MARK: Abstimmung am Termin
+
+    /// Wer das Vorkommen am Tag `day` übernimmt; nur, solange es den Termin gibt (Waisen zeigt die App nicht).
+    func take(of eventID: String, on day: Day) -> EventTake? {
+        guard event(id: eventID) != nil else { return nil }
+        return takes.first { $0.id == EventTake.id(eventID: eventID, day: day) }
+    }
+
+    /// Übernehmen oder abgeben. `nil` („Niemand“) löscht den Datensatz – ein Grabstein, damit es alle erfahren.
+    func setTake(of eventID: String, on day: Day, who: Int?) {
+        let id = EventTake.id(eventID: eventID, day: day)
+        // Dieselbe Person noch einmal gewählt: nichts schreiben – sonst ginge eine Mitteilung ins Rudel.
+        if let who, takes.first(where: { $0.id == id })?.who == who { return }
+        if let who {
+            upsert(EventTake(eventID: eventID, day: day, who: who), \.takes)
+        } else if takes.contains(where: { $0.id == id }) {
+            remove(EventTake.self, id: id, \.takes)
+        }
+    }
+
+    /// Die Kommentare zu einem Vorkommen, ältester zuerst.
+    func comments(of event: DogEvent, on day: Day) -> [EventComment] {
+        comments.filter { $0.belongs(to: event, on: day) }.sorted { $0.at < $1.at }
+    }
+
+    /// Schreibt einen Kommentar am Vorkommen `day`; leerer Text schreibt nichts.
+    @discardableResult
+    func addComment(to event: DogEvent, on day: Day, text: String, at: Date = Date()) -> EventComment? {
+        let c = EventComment(eventID: event.id, day: day, text: text, at: at)
+        guard !c.text.isEmpty else { return nil }
+        upsert(c, \.comments)
+        return c
+    }
+
+    func deleteComment(id: String) { remove(EventComment.self, id: id, \.comments) }
 
     // MARK: Runden
 
@@ -191,6 +573,9 @@ final class DogStore {
     var profile: DogProfile {
         var p = profiles.first ?? DogProfile()
         p.name = p.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Steht kein Gewicht im Profil (etwa weil es von einem anderen Gerät ohne Gewicht kam), gilt das jüngste aus der
+        // Gewichtsliste – sonst hieß es im Futter-Reiter „Trag das Gewicht ein“, obwohl es eingetragen ist.
+        if p.weightKg == nil, let latest = weights.max(by: { $0.d < $1.d }) { p.weightKg = latest.kg }
         return p
     }
     var hasProfile: Bool { !profile.name.isEmpty }
@@ -252,7 +637,9 @@ final class DogStore {
         }
         // Nur, was noch fällig ist: Ein zweiter Tipp (Watch und iPhone, zwei im Rudel) legt sonst eine zweite Auffrischung an.
         if var v = vaccinations.first(where: { "due_\($0.id)" == dueID }), !v.next.isEmpty {
-            let renewed = Vaccination(id: newHealthID("vaccinations"), name: v.name, date: today.iso,
+            // Die Kennung des Nachfolgers folgt aus der des Vorgängers: Tippen zwei Geräte ohne Netz „Erledigt“, entsteht
+            // derselbe Datensatz statt zwei.
+            let renewed = Vaccination(id: "\(v.id)_n", name: v.name, date: today.iso,
                                       next: next(from: v.date, to: v.next, fallback: today.adding(years: 1)), notes: "")
             v.next = ""
             save(v)
@@ -260,7 +647,7 @@ final class DogStore {
             return true
         }
         if var d = dewormings.first(where: { "due_\($0.id)" == dueID }), !d.next.isEmpty {
-            let renewed = Deworming(id: newHealthID("deworming"), product: d.product, date: today.iso,
+            let renewed = Deworming(id: "\(d.id)_n", product: d.product, date: today.iso,
                                     next: next(from: d.date, to: d.next, fallback: today.adding(months: 3)))
             d.next = ""
             save(d)
@@ -321,6 +708,15 @@ final class DogStore {
         case Avatar.kind: return avatars.first { $0.id == id }?.u ?? graves[key]
         case FriendKey.kind: return friendKeys.first { $0.id == id }?.u ?? graves[key]
         case CheckIn.kind: return checkIns.first { $0.id == id }?.u ?? graves[key]
+        case Care.kind: return cares.first { $0.id == id }?.u ?? graves[key]
+        case Handover.kind: return handovers.first?.u ?? graves[key]
+        case HeatCycle.kind: return heats.first { $0.id == id }?.u ?? graves[key]
+        case DogDocument.kind: return documents.first { $0.id == id }?.u ?? graves[key]
+        case Report.kind: return reports.first { $0.id == id }?.u ?? graves[key]
+        case EventTake.kind: return takes.first { $0.id == id }?.u ?? graves[key]
+        case EventComment.kind: return comments.first { $0.id == id }?.u ?? graves[key]
+        case Reaction.kind: return reactions.first { $0.id == id }?.u ?? graves[key]
+        case Reply.kind: return replies.first { $0.id == id }?.u ?? graves[key]
         default: return graves[key]
         }
     }
@@ -337,7 +733,11 @@ final class DogStore {
             + meds.map { "\(Medication.kind):\($0.id)" } + notes.map { "\(HealthNote.kind):\($0.id)" } + toolSettings.map { "\(ToolSettings.kind):\($0.id)" }
             + favorites.map { "\(FavoriteFood.kind):\($0.id)" } + tipChecks.map { "\(TipChecks.kind):\($0.id)" }
             + avatars.map { "\(Avatar.kind):\($0.id)" } + friendKeys.map { "\(FriendKey.kind):\($0.id)" }
-            + checkIns.map { "\(CheckIn.kind):\($0.id)" }
+            + checkIns.map { "\(CheckIn.kind):\($0.id)" } + cares.map { "\(Care.kind):\($0.id)" }
+            + handovers.map { "\(Handover.kind):\($0.id)" } + heats.map { "\(HeatCycle.kind):\($0.id)" }
+            + documents.map { "\(DogDocument.kind):\($0.id)" } + reports.map { "\(Report.kind):\($0.id)" }
+            + takes.map { "\(EventTake.kind):\($0.id)" } + comments.map { "\(EventComment.kind):\($0.id)" }
+            + reactions.map { "\(Reaction.kind):\($0.id)" } + replies.map { "\(Reply.kind):\($0.id)" }
     }
 
     // MARK: Abgleich
@@ -362,6 +762,15 @@ final class DogStore {
             case Avatar.kind: avatars.first { $0.id == id }.map { try? JSONValue.from($0) }
             case FriendKey.kind: friendKeys.first { $0.id == id }.map { try? JSONValue.from($0) }
             case CheckIn.kind: checkIns.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case Care.kind: care(id: id).map { try? JSONValue.from($0) }
+            case Handover.kind: handovers.first.map { try? JSONValue.from($0) }
+            case HeatCycle.kind: heats.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case DogDocument.kind: documents.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case Report.kind: reports.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case EventTake.kind: takes.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case EventComment.kind: comments.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case Reaction.kind: reactions.first { $0.id == id }.map { try? JSONValue.from($0) }
+            case Reply.kind: replies.first { $0.id == id }.map { try? JSONValue.from($0) }
             default: nil
             }
             // `payload` ist doppelt optional: außen „gibt es den Datensatz“, innen „ließ er sich kodieren“. Was sich nicht
@@ -378,28 +787,46 @@ final class DogStore {
 
     /// Übernimmt, was der Server liefert. Die jüngere Fassung gewinnt – wie auf dem Server.
     /// Was gerade abgeschickt wurde, ist danach nicht mehr offen.
-    func applyIncoming(_ records: [SyncRecord], rev newRev: Int, sent: [SyncRecord]) {
+    /// `forced`: Datensätze („<Art>:<id>“), deren Fassung der Server abgelehnt hat (`stale`, `limit`) – seine gilt dann
+    /// unbedingt, auch wenn die Uhr dieses Geräts vorgeht. `adjusted`: vom Server gekappte Zeitstempel.
+    /// `dropped`: Datensätze, die der Server nie annehmen wird (zu groß, unbekannt) – sie bleiben hier, gehen aber nicht
+    /// immer wieder hinaus.
+    func applyIncoming(_ records: [SyncRecord], rev newRev: Int, sent: [SyncRecord], forced: Set<String> = [],
+                       adjusted: [String: Double] = [:], dropped: Set<String> = []) {
         // Erledigt ist nur, was seit dem Abschicken nicht noch einmal geändert wurde.
         for r in sent {
             let key = "\(r.kind):\(r.id)"
-            if stamp(of: key) == r.updatedAt { dirty.remove(key) }
+            guard stamp(of: key) == r.updatedAt else { continue }
+            dirty.remove(key)
+            if let fixed = adjusted[key] { restamp(key, to: fixed) }
         }
+        dirty.subtract(dropped)
         for r in records {
+            let force = forced.contains("\(r.kind):\(r.id)")
             switch r.kind {
-            case DogEvent.kind: merge(r, \.events)
-            case Walk.kind: merge(r, \.walks)
-            case DogProfile.kind: merge(r, \.profiles)
-            case WeightEntry.kind: merge(r, \.weights)
-            case Vaccination.kind: merge(r, \.vaccinations)
-            case Deworming.kind: merge(r, \.dewormings)
-            case Medication.kind: merge(r, \.meds)
-            case HealthNote.kind: merge(r, \.notes)
-            case ToolSettings.kind: merge(r, \.toolSettings)
-            case FavoriteFood.kind: merge(r, \.favorites)
-            case TipChecks.kind: merge(r, \.tipChecks)
-            case Avatar.kind: merge(r, \.avatars)
-            case FriendKey.kind: merge(r, \.friendKeys)
-            case CheckIn.kind: merge(r, \.checkIns)
+            case DogEvent.kind: merge(r, \.events, force: force)
+            case Walk.kind: merge(r, \.walks, force: force)
+            case DogProfile.kind: merge(r, \.profiles, force: force)
+            case WeightEntry.kind: merge(r, \.weights, force: force)
+            case Vaccination.kind: merge(r, \.vaccinations, force: force)
+            case Deworming.kind: merge(r, \.dewormings, force: force)
+            case Medication.kind: merge(r, \.meds, force: force)
+            case HealthNote.kind: merge(r, \.notes, force: force)
+            case ToolSettings.kind: merge(r, \.toolSettings, force: force)
+            case FavoriteFood.kind: merge(r, \.favorites, force: force)
+            case TipChecks.kind: merge(r, \.tipChecks, force: force)
+            case Avatar.kind: merge(r, \.avatars, force: force)
+            case FriendKey.kind: merge(r, \.friendKeys, force: force)
+            case CheckIn.kind: merge(r, \.checkIns, force: force)
+            case Care.kind: merge(r, \.cares, force: force)
+            case Handover.kind: merge(r, \.handovers, force: force)
+            case HeatCycle.kind: merge(r, \.heats, force: force)
+            case DogDocument.kind: merge(r, \.documents, force: force)
+            case Report.kind: merge(r, \.reports, force: force)
+            case EventTake.kind: merge(r, \.takes, force: force)
+            case EventComment.kind: merge(r, \.comments, force: force)
+            case Reaction.kind: merge(r, \.reactions, force: force)
+            case Reply.kind: merge(r, \.replies, force: force)
             default: continue  // Arten, die diese Fassung noch nicht kennt, bleiben auf dem Server.
             }
         }
@@ -407,10 +834,45 @@ final class DogStore {
         persist()
     }
 
-    private func merge<T: SyncedItem>(_ r: SyncRecord, _ list: ReferenceWritableKeyPath<DogStore, [T]>) {
+    /// Setzt den Zeitstempel eines Datensatzes auf den des Servers (der ihn gekappt hat, weil die Uhr hier vorging).
+    private func restamp(_ key: String, to u: Double) {
+        func fix<T: SyncedItem>(_ list: ReferenceWritableKeyPath<DogStore, [T]>) {
+            let id = Self.split(key).1
+            if let i = self[keyPath: list].firstIndex(where: { $0.id == id }) { self[keyPath: list][i].u = u }
+        }
+        if graves[key] != nil { graves[key] = u; return }
+        switch Self.split(key).0 {
+        case DogEvent.kind: fix(\.events)
+        case Walk.kind: fix(\.walks)
+        case DogProfile.kind: fix(\.profiles)
+        case WeightEntry.kind: fix(\.weights)
+        case Vaccination.kind: fix(\.vaccinations)
+        case Deworming.kind: fix(\.dewormings)
+        case Medication.kind: fix(\.meds)
+        case HealthNote.kind: fix(\.notes)
+        case ToolSettings.kind: fix(\.toolSettings)
+        case FavoriteFood.kind: fix(\.favorites)
+        case TipChecks.kind: fix(\.tipChecks)
+        case Avatar.kind: fix(\.avatars)
+        case FriendKey.kind: fix(\.friendKeys)
+        case CheckIn.kind: fix(\.checkIns)
+        case Care.kind: fix(\.cares)
+        case Handover.kind: fix(\.handovers)
+        case HeatCycle.kind: fix(\.heats)
+        case DogDocument.kind: fix(\.documents)
+        case Report.kind: fix(\.reports)
+        case EventTake.kind: fix(\.takes)
+        case EventComment.kind: fix(\.comments)
+        case Reaction.kind: fix(\.reactions)
+        case Reply.kind: fix(\.replies)
+        default: break
+        }
+    }
+
+    private func merge<T: SyncedItem>(_ r: SyncRecord, _ list: ReferenceWritableKeyPath<DogStore, [T]>, force: Bool = false) {
         let key = "\(T.kind):\(r.id)"
         let localU = stamp(of: key) ?? -1
-        guard r.updatedAt >= localU else { return }
+        guard force || r.updatedAt >= localU else { return }
         // Fehlt `u` (Datensätze aus der Web-App), gilt der Zeitpunkt des Servers – sonst schlüge das Dekodieren fehl.
         var payload = r.payload
         if case .object(var o)? = payload, o["u"] == nil { o["u"] = .number(r.updatedAt); payload = .object(o) }
@@ -418,6 +880,9 @@ final class DogStore {
             item.u = r.updatedAt
             if let i = self[keyPath: list].firstIndex(where: { $0.id == item.id }) { self[keyPath: list][i] = item } else { self[keyPath: list].append(item) }
             graves[key] = nil
+        } else if payload != nil {
+            // Inhalt da, aber nicht zu lesen (neuere Fassung, anderer Typ): Das ist keine Löschung – die Fassung hier bleibt.
+            return
         } else {
             self[keyPath: list].removeAll { $0.id == r.id }
             graves[key] = r.updatedAt
@@ -455,6 +920,15 @@ final class DogStore {
             avatars = []
             friendKeys = []
             checkIns = []
+            cares = []
+            handovers = []
+            heats = []
+            documents = []
+            reports = []
+            takes = []
+            comments = []
+            reactions = []
+            replies = []
             graves = [:]
             dirty = []
         }
@@ -488,6 +962,61 @@ final class DogStore {
         persist()
     }
 
+    /// „Derselbe Hund“: Übernimmt die Daten eines anderen Hundes auf diesem Gerät, der sich als dieser herausstellt
+    /// (beim Einrichten getippt, dann ins Rudel eingeladen). Was das Rudel schon hat, gewinnt, wenn es jünger ist;
+    /// Profil, Hundebild, Einstellungen und Abgehaktes des Rudels bleiben in jedem Fall. Hundefreundschaften bleiben
+    /// beim anderen Rudel – ihre Schlüssel bekäme das neue nicht.
+    func absorb(_ other: DogStore) {
+        func take<T: SyncedItem>(_ items: [T], _ list: ReferenceWritableKeyPath<DogStore, [T]>) {
+            for item in items {
+                let key = "\(T.kind):\(item.id)"
+                if Self.yieldingKeys.contains(key), self[keyPath: list].contains(where: { $0.id == item.id }) { continue }
+                if let mine = stamp(of: key), mine >= item.u { continue }
+                if let i = self[keyPath: list].firstIndex(where: { $0.id == item.id }) { self[keyPath: list][i] = item } else { self[keyPath: list].append(item) }
+                graves[key] = nil
+                dirty.insert(key)
+                changedBy[key] = nil
+            }
+        }
+        take(other.events, \.events)
+        take(other.walks, \.walks)
+        take(other.profiles, \.profiles)
+        take(other.weights, \.weights)
+        take(other.vaccinations, \.vaccinations)
+        take(other.dewormings, \.dewormings)
+        take(other.meds, \.meds)
+        take(other.notes, \.notes)
+        take(other.toolSettings, \.toolSettings)
+        take(other.favorites, \.favorites)
+        take(other.tipChecks, \.tipChecks)
+        take(other.avatars, \.avatars)
+        take(other.checkIns, \.checkIns)
+        take(other.cares, \.cares)
+        take(other.handovers, \.handovers)
+        take(other.heats, \.heats)
+        take(other.documents, \.documents)
+        take(other.reports, \.reports)
+        take(other.takes, \.takes)
+        take(other.comments, \.comments)
+        take(other.reactions, \.reactions)
+        take(other.replies, \.replies)
+        avatarCache = [:]
+        imageCache = [:]
+        persist()
+        onLocalChange?()
+    }
+
+    /// Eine Runde, die auch dieser Hund mitgelaufen ist: dieselbe Kennung, damit die Listen sie nur einmal zeigen.
+    func adopt(_ walk: Walk) {
+        guard !walks.contains(where: { $0.id == walk.id }) else { return }
+        save(walk)
+    }
+
+    /// Die Datei des Hundes löschen (Rudel verlassen, Hund zusammengeführt).
+    func deleteFile() {
+        try? FileManager.default.removeItem(at: file)
+    }
+
     static let yieldingKeys: Set<String> = ["\(DogProfile.kind):profile", "\(Avatar.kind):\(Avatar.dog)",
                                             "\(ToolSettings.kind):settings", "\(TipChecks.kind):checks"]
 
@@ -502,7 +1031,8 @@ final class DogStore {
 
     private func persist(notify: Bool = true) {
         let data = try? JSONEncoder().encode(Saved(events: events, walks: walks, profiles: profiles, weights: weights, vaccinations: vaccinations,
-                                                   dewormings: dewormings, meds: meds, notes: notes, toolSettings: toolSettings, favorites: favorites, tipChecks: tipChecks, avatars: avatars, friendKeys: friendKeys, checkIns: checkIns, graves: graves, packID: packID, rev: rev,
+                                                   dewormings: dewormings, meds: meds, notes: notes, toolSettings: toolSettings, favorites: favorites, tipChecks: tipChecks, avatars: avatars, friendKeys: friendKeys, checkIns: checkIns,
+                                                   cares: cares, handovers: handovers, heats: heats, documents: documents, reports: reports, takes: takes, comments: comments, reactions: reactions, replies: replies, graves: graves, packID: packID, rev: rev,
                                                    dirty: dirty, changedBy: changedBy))
         try? data?.write(to: file, options: .atomic)
         if notify { onEventsChanged?(events) }
@@ -558,18 +1088,49 @@ extension DogStore {
         save(Vaccination(id: newHealthID("vaccinations"), name: "Tollwut", date: t.adding(months: -9).iso, next: t.adding(months: 3).iso))
         save(Vaccination(id: newHealthID("vaccinations"), name: "SHPPi", date: t.adding(months: -11).iso, next: t.adding(days: 25).iso))
         save(Deworming(id: newHealthID("deworming"), product: String(localized: "Milbemax"), date: t.adding(months: -2).iso, next: t.adding(days: 12).iso))
+        // Der Alltag: zwei Mahlzeiten laut Übergabe, ein Medikament mit zwei Gaben am Tag, die erste schon gegeben.
+        var h = Handover()
+        h.meals = [Meal(time: "07:00", amount: String(localized: "60 g Trockenfutter")), Meal(time: "18:00", amount: String(localized: "50 g Trockenfutter, etwas Karotte"))]
+        h.food = String(localized: "Trockenfutter im Schrank neben der Spüle, Napf immer mit frischem Wasser.")
+        h.treats = String(localized: "Kauknochen ja, Huhn nein (Allergie). Keine Trauben, keine Schokolade.")
+        h.routine = String(localized: "Morgens kurz raus, mittags die große Runde, abends noch einmal um den Block. Schläft im Körbchen im Flur.")
+        h.commands = String(localized: "Sitz, Platz, Bleib, „Lass es“, „Zu mir“.")
+        h.quirks = String(localized: "Hat Angst vor Radfahrer:innen und bellt Skateboards an. Bei Gewitter unter die Decke.")
+        h.leash = String(localized: "Im Augarten in der Hundezone frei, sonst an der Leine.")
+        h.home = String(localized: "Schlüssel bei Frau Berger, 2. Stock. Leine und Sackerl an der Garderobe.")
+        h.contacts = String(localized: "Mama Christine: +43 664 555 12 12")
+        save(h)
+        var apo = Medication(id: newHealthID("meds"), name: String(localized: "Apoquel"), dose: String(localized: "½ Tablette"),
+                             from: t.adding(days: -4).iso, to: t.adding(days: 10).iso)
+        apo.times = ["08:00", "20:00"]
+        save(apo)
+        save(Care(id: Care.medID(t, med: apo.id, slot: "08:00"), d: t.iso, what: Care.med, slot: "08:00",
+                  at: Calendar.gregorianLocal.date(bySettingHour: 8, minute: 4, second: 0, of: t.date)!.timeIntervalSince1970 * 1000, medID: apo.id))
+        save(HeatCycle(from: t.adding(months: -9).iso, to: t.adding(months: -9).adding(days: 20).iso))
+        save(HeatCycle(from: t.adding(months: -3).iso, to: t.adding(months: -3).adding(days: 22).iso))
         var n1 = HealthNote(d: t.adding(days: -1).iso); n1.time = "07:40"; n1.tags = [String(localized: "Erbrochen")]
         n1.text = String(localized: "Morgens Gras gefressen, danach einmal erbrochen. Mittags wieder munter.")
         save(n1)
         var n2 = HealthNote(d: t.adding(days: -16).iso); n2.tags = [String(localized: "Zecke")]
         n2.text = String(localized: "Am Hals entfernt, Stelle leicht gerötet.")
         save(n2)
+        // Abstimmung am Termin: Anna (Konto 2 in den Rudeln der Vorführung) übernimmt den Tierarzt und schreibt dazu,
+        // Alex antwortet. Wer was geschrieben hat, setzt `Account.demoTwoDogs`.
+        if let vet = events.first(where: { $0.title.hasPrefix(String(localized: "Tierarzt")) }), let day = vet.startDay {
+            setTake(of: vet.id, on: day, who: 2)
+            upsert(EventComment(id: "cmt_demo_anna", eventID: vet.id, day: day, text: String(localized: "Ich bring sie hin, den Impfpass hab ich schon eingepackt."),
+                                at: Date().addingTimeInterval(-3 * 3600)), \.comments)
+            upsert(EventComment(id: "cmt_demo_alex", eventID: vet.id, day: day, text: String(localized: "Danke dir! Danach gibt's ein Leckerli."),
+                                at: Date().addingTimeInterval(-2 * 3600)), \.comments)
+        }
     }
 }
 
 extension DogStore {
     /// Für Bildschirmfotos: Termine und Runden gelten als von jemand anderem im Rudel geändert.
     func demoSetAvatar(_ a: Avatar) { avatars.removeAll { $0.id == a.id }; avatars.append(a) }
+
+    func demoSetPack(_ id: Int) { packID = id }
 
     func demoChangedBy(_ account: Int, keys: [String]) {
         for k in keys { changedBy[k] = account }

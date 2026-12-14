@@ -39,8 +39,8 @@ enum DeviceCode {
         let os = Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "0") ?? 0
         let gb = max(1, Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824)
         let ram = min(7, max(0, Int((log2(gb)).rounded())))
-        let version = (Bundle.main.infoDictionary?[String(localized: "CFBundleShortVersionString")] as? String ?? "0.0").split(separator: ".").compactMap { Int($0) }
-        let build = Int(Bundle.main.infoDictionary?[String(localized: "CFBundleVersion")] as? String ?? "0") ?? 0
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0").split(separator: ".").compactMap { Int($0) }
+        let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0") ?? 0
         return encode(platform: pad ? 1 : 0, os: os, kind: pad ? 2 : (seenDuo ? 1 : 0), ramLog2: ram,
                       major: version.first ?? 0, minor: version.dropFirst().first ?? 0, build: build)
     }
@@ -48,8 +48,8 @@ enum DeviceCode {
     /// „ThisDog 0.1 (1), iOS 27, iPhone“ – für die Anzeige neben dem Code.
     static var description: String {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let v = Bundle.main.infoDictionary?[String(localized: "CFBundleShortVersionString")] as? String ?? "?"
-        let b = Bundle.main.infoDictionary?[String(localized: "CFBundleVersion")] as? String ?? "?"
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let os = UIDevice.current.systemVersion.split(separator: ".").first.map(String.init) ?? "?"
         return String(localized: "ThisDog \(v) (\(b)), \(pad ? "iPadOS" : "iOS") \(os), \(pad ? "iPad" : (seenDuo ? "iPhone Duo" : "iPhone"))")
     }
@@ -75,10 +75,9 @@ struct HelpSection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Support").font(.display(20, weight: .semibold)).foregroundStyle(Palette.ink)
             Button { reporting = true } label: {
-                Label("Problem melden", icon: "melden").font(.body.weight(.semibold)).frame(minHeight: 44)
+                Label("Problem melden", icon: "melden")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Palette.accent)
+            .buttonStyle(.textLink(.body.weight(.semibold)))
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Gerätecode").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
@@ -90,7 +89,7 @@ struct HelpSection: View {
                     UIPasteboard.general.string = DeviceCode.current
                     copied = true
                 }
-                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.textLink)
             }
             .padding(14)
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -111,6 +110,8 @@ struct SupportSheet: View {
     @State private var sending = false
     @State private var number: String?
     @State private var message: String?
+    @State private var confirmsDiscard = false
+    private var hasChanges: Bool { number == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -138,39 +139,51 @@ struct SupportSheet: View {
                         TextField("E-Mail-Adresse", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     } header: { Text("Antwort an") } footer: {
-                        Text("Mit geht der Gerätecode \(DeviceCode.current): Fassung, System und Gerät. Deine Daten im Rudel bleiben, wo sie sind.")
+                        Text("Mitgeschickt wird der Gerätecode \(DeviceCode.current): Fassung, System und Gerät. Deine Daten im Rudel bleiben, wo sie sind.")
                     }
-                    if let message { Section { Text(message).foregroundStyle(Palette.kind(.health)) } }
+                    if let message { Section { Text(message).foregroundStyle(Palette.danger) } }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
             .glassBar(number == nil ? String(localized: "Problem melden") : String(localized: "Danke")) {
                 if number == nil {
-                    BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                    BarTextItem(title: String(localized: "Senden"), disabled: sending || text.trimmingCharacters(in: .whitespacesAndNewlines).count < 5 || !email.contains("@")) { send() }
+                    BarTextItem(title: String(localized: "Abbrechen"), cancel: true) {
+                        if hasChanges { confirmsDiscard = true } else { dismiss() }
+                    }
+                    BarTextItem(title: String(localized: "Senden"), disabled: !canSend) { Task { await send() } }
                 } else {
                     BarTextItem(title: String(localized: "Fertig")) { dismiss() }
                 }
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
+        .discardGuard(hasChanges: hasChanges, confirm: $confirmsDiscard, wording: .send, save: {
+            // Aus „Erst senden?“: gesendet gleich weiter zum Ziel, statt beim Dank stehen zu bleiben.
+            guard canSend, await send() else { return false }
+            dismiss()
+            return true
+        }) { dismiss() }
         .onAppear { if email.isEmpty, case .signedIn(let mail?) = account.state { email = mail } }
     }
 
-    private func send() {
+    private var canSend: Bool { !sending && text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 5 && email.contains("@") }
+
+    /// `true`, wenn die Nachricht angekommen ist; sonst steht der Grund im Formular.
+    @discardableResult
+    private func send() async -> Bool {
         sending = true; message = nil
-        Task {
-            do {
-                number = try await Support.send(kind: kind, email: email.trimmingCharacters(in: .whitespaces), text: text)
-            } catch Api.Failure.server("invalid_email") {
-                message = String(localized: "Die E-Mail-Adresse stimmt nicht.")
-            } catch Api.Failure.server("rate_limited") {
-                message = String(localized: "Gerade kamen zu viele Nachrichten. Versuch es in einer Viertelstunde noch einmal.")
-            } catch {
-                message = String(localized: "Nicht gesendet. Prüfe die Verbindung und versuch es noch einmal.")
-            }
-            sending = false
+        defer { sending = false }
+        do {
+            number = try await Support.send(kind: kind, email: email.trimmingCharacters(in: .whitespaces), text: text)
+            return true
+        } catch Api.Failure.server("invalid_email") {
+            message = String(localized: "Die E-Mail-Adresse stimmt nicht.")
+        } catch Api.Failure.server("rate_limited") {
+            message = String(localized: "Gerade kamen zu viele Nachrichten. Versuch es in einer Viertelstunde noch einmal.")
+        } catch {
+            message = String(localized: "Nicht gesendet. Prüf die Verbindung und versuch es noch einmal.")
         }
+        return false
     }
 }

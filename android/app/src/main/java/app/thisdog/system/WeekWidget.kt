@@ -39,7 +39,8 @@ class WeekWidget : AppWidgetProvider() {
             val store = Graph.store
             val today = Day.today()
             val monday = Day(today.date.with(java.time.DayOfWeek.MONDAY))
-            val week = store.walks.filter { it.day >= monday }
+            // Die Runden der Woche zählen alle Hunde; Name und Fälligkeit gehören dem gewählten.
+            val week = Graph.dogs.walks.filter { it.day >= monday }
             val v = RemoteViews(context.packageName, R.layout.widget_woche)
             v.setTextViewText(R.id.widget_name, store.profile.name.ifEmpty { L.t("Gassi") })
             v.setTextViewText(R.id.widget_km, WalkText.km(week.sumOf { it.meters }))
@@ -58,6 +59,7 @@ class WeekWidget : AppWidgetProvider() {
             val due = Graph.store.dues.firstOrNull { today.daysUntil(it.due) <= 30 } ?: return null
             val n = today.daysUntil(due.due)
             return when {
+                n == -1 -> L.t("%1\$s: seit gestern fällig", due.title)
                 n < 0 -> L.t("%1\$s: seit %2\$s Tagen fällig", due.title, -n)
                 n == 0 -> L.t("%1\$s: heute fällig", due.title)
                 n == 1 -> L.t("%1\$s: in 1 Tag fällig", due.title)

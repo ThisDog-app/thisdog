@@ -1,3 +1,4 @@
+import CoreLocation
 import PhotosUI
 import SwiftUI
 
@@ -14,6 +15,7 @@ struct OnboardingScreen: View {
     @Environment(DogStore.self) private var store
     @Environment(Account.self) private var account
     @Environment(Services.self) private var services
+    @Environment(Dogs.self) private var dogs
     @Environment(WalkRecorder.self) private var recorder
 
     @State private var step: Step = OnboardingScreen.firstStep
@@ -24,6 +26,7 @@ struct OnboardingScreen: View {
     @State private var birth = Calendar.current.date(byAdding: .year, value: -2, to: Date()) ?? Date()
     @State private var photoItem: PhotosPickerItem?
     @State private var photo: UIImage?
+    @State private var cropping: CropRequest?
     @State private var alreadyInPack = false
     @State private var recovery: String?
     @State private var keySaved = false
@@ -49,9 +52,22 @@ struct OnboardingScreen: View {
     var body: some View {
         @Bindable var account = account
         VStack(spacing: 0) {
-            ProgressLeash(progress: CGFloat(step.rawValue + 1) / CGFloat(Step.allCases.count))
-                .frame(height: 44)
-                .padding(.top, 8)
+            HStack(spacing: 0) {
+                // Ab dem zweiten Schritt geht es zurück – ein Tippfehler im Namen soll nicht bis ins Profil warten.
+                if let back = previous {
+                    Button { if step == .pack { alreadyInPack = false }; go(back) } label: { LineIcon("chevron-links", size: 18) }
+                        .buttonStyle(.symbol(outlined: false))
+                        .accessibilityLabel(Text("Zurück"))
+                        .padding(.leading, 8)
+                        .transition(.opacity)
+                }
+                ProgressLeash(progress: CGFloat(step.rawValue + 1) / CGFloat(Step.allCases.count))
+                    .frame(height: 44)
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("Fortschritt"))
+                    .accessibilityValue(Text("Schritt \(step.rawValue + 1) von \(Step.allCases.count)"))
+            }
+            .padding(.top, 8)
             ZStack(alignment: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -85,7 +101,7 @@ struct OnboardingScreen: View {
                 .frame(maxWidth: 520)
         }
         .background(Palette.soft.ignoresSafeArea())
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
         #if DEBUG
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -94,10 +110,13 @@ struct OnboardingScreen: View {
         #endif
         .onChange(of: photoItem) {
             Task {
-                guard let data = try? await photoItem?.loadTransferable(type: Data.self) else { return }
-                photo = PickedPhoto.image(data, maxPixel: 1200)
-                store.setAvatar(Avatar.dog, photo: data)
+                guard let photoItem, let image = await PickedPhoto.image(photoItem) else { return }
+                cropping = CropRequest(image: image)
+                self.photoItem = nil
             }
+        }
+        .avatarCropper($cropping) { image, crop in
+            if store.setAvatar(Avatar.dog, image: image, crop: crop) { photo = store.avatarImage(Avatar.dog) }
         }
         // Anmeldelink aus der Mail: Sobald das Konto steht, geht es weiter.
         .onChange(of: signedIn) { _, now in
@@ -159,7 +178,7 @@ struct OnboardingScreen: View {
             title(String(localized: "Falls alle Telefone weg sind."))
             copy(String(localized: "Eure Daten sind so verschlüsselt, dass nicht einmal wir sie lesen können. Darum gibt es einen Schlüssel, mit dem du jederzeit wieder an alles kommst. Heb ihn einmal gut auf."))
             if keySaved {
-                Label("Gesichert", icon: "haken").font(.body.weight(.semibold)).foregroundStyle(Palette.accent)
+                Label("Gesichert", icon: "haken").font(.body.weight(.semibold)).foregroundStyle(Palette.accentText)
             }
         case .done: doneStep
         }
@@ -183,7 +202,7 @@ struct OnboardingScreen: View {
     private var nameStep: some View {
         let typed = name.trimmingCharacters(in: .whitespaces)
         return Group {
-            title(typed.isEmpty ? String(localized: "Wie heißt dein Hund?") : String(localized: "Hallo, \(typed)!"))
+            title(typed.isEmpty ? String(localized: "Wie heißt dein Hund?") : String(localized: "Hallo, \(typed)."))
                 .animation(.snappy, value: typed)
             copy(String(localized: "Schön, dass ihr da seid. Der Rest geht schnell, und alles andere kannst du auch später eintragen."))
             HStack(spacing: 14) {
@@ -200,7 +219,9 @@ struct OnboardingScreen: View {
                 .accessibilityLabel("Foto auswählen")
                 TextField("Name", text: $name)
                     .font(.display(24, weight: .medium))
-                    .textContentType(.name)
+                    // Kein Inhaltstyp „Name“: Sonst schlägt iOS den eigenen Namen aus „Meine Karte“ vor.
+                    .textContentType(nil)
+                    .autocorrectionDisabled()
                     .submitLabel(.next)
                     .focused($nameFocus)
                     .padding(14)
@@ -212,7 +233,7 @@ struct OnboardingScreen: View {
                 alreadyInPack = true
                 go(.pack)
             }
-            .font(.subheadline.weight(.medium))
+            .buttonStyle(.textLink)
             .padding(.top, 6)
         }
     }
@@ -247,10 +268,10 @@ struct OnboardingScreen: View {
                 SignInForm(intro: String(localized: "Mit deiner E-Mail-Adresse kommst du an dein bisheriges Konto. Ein Passwort brauchst du nicht."))
             } else {
                 Button("Ich habe schon ein Konto mit E-Mail") { withAnimation(.snappy) { showsEmail = true } }
-                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.textLink)
             }
         } else {
-            copy(String(localized: "Partner, Eltern, Hundesitter: Im Rudel seht ihr alle dieselben Termine und Runden. Ein Link oder QR-Code genügt, ohne Passwort und ohne E-Mail."))
+            copy(String(localized: "Partner:in, Eltern, Hundesitter:in – im Rudel seht ihr alle dieselben Termine und Runden. Ein Link oder QR-Code genügt, ohne Passwort und ohne E-Mail."))
         }
     }
 
@@ -260,7 +281,7 @@ struct OnboardingScreen: View {
             copy(String(localized: "Zwei Dinge für später, wenn du magst:"))
             VStack(alignment: .leading, spacing: 14) {
                 hint(String(localized: "Notfallpass"), String(localized: "Ein QR-Code am Halsband, falls \(dog) einmal wegläuft. Du findest ihn im Reiter Hund."))
-                hint(String(localized: "Hund in der Nähe"), String(localized: "Spielt \(dog) auf der Wiese mit einem anderen Hund? Tippt beide unter Gassi im Reiter Freunde darauf, dann seid ihr verbunden."))
+                hint(String(localized: "Hund in der Nähe"), String(localized: "Spielt \(dog) auf der Wiese mit einem anderen Hund? Tippt beide auf „Hund in der Nähe“ (unter Gassi, Reiter Freunde), dann seid ihr verbunden."))
             }
             .padding(.top, 4)
         }
@@ -273,7 +294,7 @@ struct OnboardingScreen: View {
         }
     }
 
-    // MARK: Knöpfe
+    // MARK: Buttons
 
     @ViewBuilder
     private var buttons: some View {
@@ -284,13 +305,23 @@ struct OnboardingScreen: View {
             case .details:
                 primary(String(localized: "Weiter")) { next() }
             case .walks:
-                primary(String(localized: "Standort erlauben")) { recorder.locateOnce(); next() }
+                // Erst weiter, wenn die Systemabfrage beantwortet ist – sonst stünde sie über dem nächsten Schritt.
+                primary(String(localized: "Standort erlauben")) {
+                    recorder.locateOnce()
+                    Task {
+                        let manager = CLLocationManager()
+                        for _ in 0..<600 where manager.authorizationStatus == .notDetermined {
+                            try? await Task.sleep(for: .milliseconds(200))
+                        }
+                        next()
+                    }
+                }
                 later { next() }
             case .reminders:
                 primary(String(localized: "Mitteilungen erlauben")) {
                     Task {
                         _ = await services.reminders.enable()
-                        services.apply(store)
+                        services.apply(dogs)
                         next()
                     }
                 }
@@ -303,10 +334,9 @@ struct OnboardingScreen: View {
                         primary(String(localized: "QR-Code scannen")) { scans = true }
                     }
                     Button("Zurück") { alreadyInPack = false; go(.name) }
-                        .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 36)
+                        .buttonStyle(.quiet)
                 } else {
-                    primary(String(localized: "Jemanden einladen")) { account.presentsPack = true }
+                    primary(String(localized: "Jemanden einladen"), level: .accent) { account.presentsPack = true }
                     later { go(signedIn && account.recoveryCode != nil ? .key : .done) }
                 }
             case .key:
@@ -317,7 +347,7 @@ struct OnboardingScreen: View {
                     later { next() }
                 }
             case .done:
-                primary(String(localized: "Los geht's")) { finish() }
+                primary(String(localized: "Los geht’s"), level: .accent) { finish() }
             }
         }
     }
@@ -330,24 +360,32 @@ struct OnboardingScreen: View {
         #endif
     }
 
-    private func primary(_ text: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    private func primary(_ text: String, enabled: Bool = true, level: ButtonLevel = .confirm, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(text).frame(maxWidth: .infinity)
+            Text(text)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .buttonStyle(LevelButtonStyle(level: level))
         .disabled(!enabled)
     }
 
     private func later(action: @escaping () -> Void) -> some View {
         Button("Später", action: action)
-            .font(.subheadline.weight(.medium))
-            .frame(minHeight: 36)
+            .buttonStyle(.quiet)
     }
 
     private var canContinue: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     // MARK: Ablauf
+
+    /// Der Schritt davor – auf dem ersten und dem letzten gibt es kein Zurück.
+    private var previous: Step? {
+        switch step {
+        case .name, .done: return nil
+        case .pack where alreadyInPack: return .name
+        case .key: return .pack
+        default: return Step(rawValue: step.rawValue - 1)
+        }
+    }
 
     private func go(_ s: Step) {
         withAnimation(.snappy) { step = s }

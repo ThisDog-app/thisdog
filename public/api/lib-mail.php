@@ -41,7 +41,7 @@ function mail_configured(): bool
  * Fehlt `MAIL_FROM`, gilt das angemeldete Postfach – das existiert
  * nachweislich, sonst hätte die Anmeldung nicht geklappt. Eine aus der
  * Domain zusammengesetzte Adresse wäre geraten: Postfächer weisen fremde
- * Absender ab, und beim Empfänger landet so etwas im besten Fall im Spam.
+ * Absender ab, und bei Empfänger:innen landet so etwas im besten Fall im Spam.
  */
 function mail_from(): string
 {
@@ -92,7 +92,7 @@ function send_mail(string $to, string $subject, string $body, ?string $replyTo =
 }
 
 /**
- * Eine Nachricht an den Betreiber, nicht an einen Nutzer.
+ * Eine Nachricht an den Betreiber, nicht an Nutzer:innen.
  *
  * Ohne eigenen Eintrag geht sie an den Absender der App – dessen Postfach
  * existiert nachweislich, sonst käme keine Anmeldemail durch.
@@ -108,6 +108,12 @@ function notify_owner(string $subject, string $body, ?string $replyTo = null): v
 	// schreibt «none» hin.
 	$to = trim((string) cfg('NOTIFY_TO', mail_from()));
 	if ($to === '' || strcasecmp($to, 'none') === 0) return;
+	// Nachrichten an den Betreiber laufen über dasselbe Postfach wie die Anmeldemails. Höchstens 30 in der Stunde – wer
+	// ohne Anmeldung Konten oder Anfragen anstößt, soll das Kontingent des Hosters nicht leeren können.
+	if (!rate_ok('mail_betreiber', 30, 3600, false)) {
+		error_log('[stella] Benachrichtigung ausgelassen (Grenze erreicht): ' . $subject);
+		return;
+	}
 
 	try {
 		send_mail($to, $subject, $body, $replyTo);
@@ -136,7 +142,7 @@ function build_message(string $fromMail, string $fromName, string $to, string $s
 		'Content-Transfer-Encoding: base64',
 		'Auto-Submitted: auto-generated',
 	];
-	// Bei Anfragen an den Betreiber: Eine Antwort geht direkt an den, der gefragt hat.
+	// Bei Anfragen an den Betreiber: Eine Antwort geht direkt an die Person, die gefragt hat.
 	if ($replyTo !== null && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) $headers[] = 'Reply-To: ' . $replyTo;
 
 	$encoded = chunk_split(base64_encode($body), 76, "\r\n");
@@ -161,6 +167,10 @@ function mail_domain(string $address): string
  */
 function request_domain(): string
 {
+	// Konfiguriert schlägt den Host-Kopf: Den setzt, wer fragt – ohne MAIL_FROM bestimmte er sonst den Absender.
+	$app = parse_url(trim((string) cfg('APP_URL', '')), PHP_URL_HOST);
+	if (is_string($app) && $app !== '') return $app;
+	if (!mail_local_request()) error_log('[stella] Weder MAIL_FROM noch APP_URL gesetzt – Absender aus dem Host-Kopf geraten.');
 	$host = (string) ($_SERVER['HTTP_HOST'] ?? '');
 	$host = preg_replace('/:\d+$/', '', $host);
 	return $host !== '' ? $host : 'localhost';

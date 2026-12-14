@@ -3,6 +3,7 @@ package app.thisdog
 import app.thisdog.data.Account
 import app.thisdog.data.Api
 import app.thisdog.data.DogStore
+import app.thisdog.data.Dogs
 import app.thisdog.data.KeyVault
 import java.io.File
 import java.net.ServerSocket
@@ -19,8 +20,8 @@ class AccountTest {
     /** Ohne Verbindung beim Start ist man nicht abgemeldet – der Zustand bleibt offen, bis der Server antwortet. */
     @Test fun offlineStaysUnknown() = runBlocking {
         val port = ServerSocket(0).use { it.localPort }   // gleich wieder frei: Verbindung abgelehnt
-        val store = DogStore(File(Files.createTempDirectory("konto").toFile(), "thisdog.json"))
-        val a = Account(Api("http://127.0.0.1:$port/api/"), store, KeyVault.Memory(), CoroutineScope(Dispatchers.IO))
+        val dogs = Dogs(Files.createTempDirectory("konto").toFile())
+        val a = Account(Api("http://127.0.0.1:$port/api/"), dogs, KeyVault.Memory(), CoroutineScope(Dispatchers.IO))
         a.refresh()
         assertEquals(Account.State.Unknown, a.state)
         a.sync()
@@ -59,9 +60,10 @@ class AccountTest {
         }
         server.start()
         try {
-            val store = DogStore(File(Files.createTempDirectory("seiten").toFile(), "thisdog.json"))
+            val dogs = Dogs(Files.createTempDirectory("seiten").toFile())
+            val store = dogs.active
             val keys = KeyVault.Memory().apply { setPackKey(key, 1) }
-            val a = Account(Api(server.url("/api/").toString()), store, keys, CoroutineScope(Dispatchers.IO))
+            val a = Account(Api(server.url("/api/").toString()), dogs, keys, CoroutineScope(Dispatchers.IO))
             a.refresh()
             assertEquals(7, store.rev)
             assertEquals(setOf("evt_a", "evt_b"), store.events.map { it.id }.toSet())

@@ -72,11 +72,11 @@ fun HealthDiarySection() {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(L.t("Tagebuch"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, color = p.ink, modifier = Modifier.weight(1f))
-            RoundButton(Sym.ADD, L.t("Ins Tagebuch schreiben"), 44.dp, p.accent) { editing = HealthNote() }
+            SymbolButton(Sym.ADD, L.t("Ins Tagebuch schreiben")) { editing = HealthNote() }
         }
         if (list.isEmpty()) {
-            Text(L.t("Erbrochen, humpelt, Zecke entfernt: kurz notiert, mit Datum und Foto. Beim Tierarzt hast du dann den Verlauf."), fontSize = 15.sp, color = p.ink3)
-            OutlinedButton({ editing = HealthNote() }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(50)) { Text(L.t("Erster Eintrag"), color = p.accent) }
+            Text(L.t("Erbrochen, humpelt, Zecke entfernt: kurz notiert, mit Datum und Foto. In der Tierarztpraxis hast du dann den Verlauf."), fontSize = 15.sp, color = p.ink3)
+            SecondaryButton(L.t("Erster Eintrag"), Modifier.fillMaxWidth()) { editing = HealthNote() }
         } else {
             Column(Modifier.clip(RoundedCornerShape(24.dp)).background(p.surface).padding(horizontal = 16.dp, vertical = 4.dp)) {
                 visible.forEachIndexed { i, n ->
@@ -85,13 +85,10 @@ fun HealthDiarySection() {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (list.size > visible.size || all) Text(if (all) L.t("Weniger zeigen") else L.t("Alle %1\$s Einträge", list.size), color = p.accent, fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium, modifier = Modifier.clickable { all = !all })
+                if (list.size > visible.size || all) TextLink(if (all) L.t("Weniger zeigen") else L.t("Alle %1\$s Einträge", list.size)) { all = !all }
                 Spacer(Modifier.weight(1f))
-                Row(Modifier.clickable { share(context, HealthNote.vetSummary(list, s.profile.name), L.t("Gesundheitstagebuch von %1\$s", s.profile.name)) },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineIcon(Sym.SHARE, p.accent, 20.dp); Text(L.t("Für den Tierarzt"), color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
+                TextLink(L.t("Für die Tierarztpraxis"), icon = Sym.SHARE) { share(context, HealthNote.vetSummary(list, s.profile.name,
+                    pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "ddMMyyyy")), L.t("Gesundheitstagebuch von %1\$s", s.profile.name)) }
             }
         }
     }
@@ -129,11 +126,22 @@ fun HealthNoteEditor(note: HealthNote, onDismiss: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Uri?>(null) }
     val use: (Uri) -> Unit = { uri -> NotePhoto.prepare(context, uri)?.let { draft = draft.copy(photo = it); failed = false } ?: run { failed = true } }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) pending?.let(use) }
+    // Danach das Original der Kamera löschen: volle Größe, mit Ort in den Metadaten.
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        pending?.let { uri -> if (ok) use(uri); runCatching { context.contentResolver.delete(uri, null, null) } }; pending = null
+    }
     val library = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(use) }
     val timeOk = !withTime || Regex("^([01]?\\d|2[0-3]):[0-5]\\d$").matches(time)
     val canSave = (draft.tags.isNotEmpty() || draft.text.isNotBlank() || draft.photo != null) && Day.parse(date) != null && timeOk
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val startTime = remember { time }; val startWithTime = remember { withTime }
+    val save = {
+        val t = if (withTime) time.split(":").let { "%02d:%02d".format(it[0].toInt(), it[1].toInt()) } else ""
+        s.save(draft.copy(text = draft.text.trim(), d = date.trim(), time = t)); onDismiss()
+    }
+    // Neu zählt erst, was eingetragen wurde (Tag und Uhrzeit stehen schon da).
+    val wache = EntwurfWache(draft != note || date != note.d || time != startTime || withTime != startWithTime,
+        sichern = { if (canSave) { save(); true } else false }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (isNew) L.t("Neuer Eintrag") else L.t("Eintrag"), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 30.sp, color = p.ink)
             Text(L.t("Was war los?"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
@@ -141,43 +149,37 @@ fun HealthNoteEditor(note: HealthNote, onDismiss: () -> Unit) {
                 (HealthNote.PRESETS + draft.tags.filter { it !in HealthNote.PRESETS }).forEach { tag ->
                     val on = tag in draft.tags
                     FilterChip(on, { draft = draft.copy(tags = if (on) draft.tags - tag else draft.tags + tag) }, { Text(tag) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = p.accent, selectedLabelColor = androidx.compose.ui.graphics.Color.White))
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = p.accent, selectedLabelColor = p.onAccent), modifier = Modifier.minimumInteractiveComponentSize())
                 }
             }
-            OutlinedTextField(draft.text, { draft = draft.copy(text = it) }, placeholder = { Text(L.t("Was ist dir aufgefallen?")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(date, { date = it }, label = { Text(L.t("Tag (JJJJ-MM-TT)")) }, singleLine = true, modifier = Modifier.weight(1.4f), isError = Day.parse(date) == null)
+            OutlinedTextField(draft.text, { draft = draft.copy(text = it.take(4000)) }, placeholder = { Text(L.t("Was ist dir aufgefallen?")) }, minLines = 3, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+                DateField(date, L.t("Tag"), Modifier.weight(1.4f), notAfterToday = true) { date = it }
                 if (withTime) OutlinedTextField(time, { time = it }, label = { Text(L.t("Uhrzeit")) }, singleLine = true, modifier = Modifier.weight(1f), isError = !timeOk)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) { Text(L.t("Mit Uhrzeit"), Modifier.weight(1f), color = p.ink); Switch(withTime, { withTime = it }) }
+            SwitchRow(L.t("Mit Uhrzeit"), withTime) { withTime = it }
             Text(L.t("Foto"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
             val bmp = remember(draft.photo) { NotePhoto.bitmap(draft.photo) }
             if (bmp != null) {
                 Image(bmp, L.t("Foto"), Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
-                TextButton({ draft = draft.copy(photo = null) }) { Text(L.t("Foto entfernen"), color = p.health) }
-            } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton({
+                TextLink(L.t("Foto entfernen"), danger = true) { draft = draft.copy(photo = null) }
+            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(L.t("Foto aufnehmen"), icon = Sym.CAMERA) {
                     val dir = File(context.cacheDir, "fotos").apply { mkdirs() }
                     val uri = FileProvider.getUriForFile(context, "app.thisdog.fotos", File(dir, "tagebuch-${System.currentTimeMillis()}.jpg"))
                     pending = uri; camera.launch(uri)
-                }, shape = RoundedCornerShape(50)) { LineIcon(Sym.CAMERA, p.accent, 20.dp); Spacer(Modifier.width(6.dp)); Text(L.t("Foto aufnehmen"), color = p.accent) }
-                OutlinedButton({ library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, shape = RoundedCornerShape(50)) {
-                    LineIcon(Sym.GALLERY, p.accent, 20.dp); Spacer(Modifier.width(6.dp)); Text(L.t("Galerie"), color = p.accent)
                 }
+                SecondaryButton(L.t("Galerie"), icon = Sym.GALLERY) { library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             }
-            if (failed) Text(L.t("Dieses Foto ließ sich nicht verwenden."), color = p.health, fontSize = 14.sp)
-            Text(L.t("Ausschlag, Wunde, Häufchen: Ein Foto sagt dem Tierarzt oft mehr. Es wird verschlüsselt mit dem Rudel geteilt."), fontSize = 13.sp, color = p.ink3)
+            if (failed) Text(L.t("Dieses Foto ließ sich nicht verwenden."), color = p.danger, fontSize = 14.sp)
+            Text(L.t("Ausschlag, Wunde, Häufchen: Ein Foto sagt in der Tierarztpraxis oft mehr. Es wird verschlüsselt mit dem Rudel geteilt."), fontSize = 13.sp, color = p.ink3)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!isNew) TextButton({ confirmDelete = true }) { Text(L.t("Löschen"), color = p.health) }
+                if (!isNew) TextLink(L.t("Löschen"), danger = true) { confirmDelete = true }
                 Spacer(Modifier.weight(1f))
-                Button({
-                    val t = if (withTime) time.split(":").let { "%02d:%02d".format(it[0].toInt(), it[1].toInt()) } else ""
-                    s.save(draft.copy(text = draft.text.trim(), d = date.trim(), time = t)); onDismiss()
-                }, enabled = canSave) { Text(L.t("Sichern")) }
+                ConfirmButton(L.t("Sichern"), enabled = canSave, onClick = save)
             }
         }
     }
-    if (confirmDelete) AlertDialog({ confirmDelete = false }, title = { Text(L.t("Eintrag löschen?")) },
-        confirmButton = { TextButton({ confirmDelete = false; s.deleteNote(note.id); onDismiss() }) { Text(L.t("Löschen"), color = p.health) } },
-        dismissButton = { TextButton({ confirmDelete = false }) { Text(L.t("Abbrechen")) } })
+    if (confirmDelete) ConfirmDialog(L.t("Eintrag löschen?"), L.t("Er verschwindet aus dem Tagebuch – für alle im Rudel."), L.t("Löschen"), { confirmDelete = false }) { s.deleteNote(note.id); onDismiss() }
 }

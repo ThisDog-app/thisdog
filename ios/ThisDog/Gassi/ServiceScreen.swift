@@ -15,9 +15,18 @@ struct ServicesPanel: View {
                 if !list.kinds.isEmpty { chips.padding(.bottom, 10) }
                 content(here)
                 footer.padding(.top, 24)
+            } else if recorder.isDenied {
+                LocationOffNote(text: String(localized: "Standort ist aus. Erlaube ihn in den Einstellungen, dann siehst du Adressen in der Nähe.")).padding(.vertical, 8)
+            } else if recorder.isAuthorized {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Standort wird gesucht …").font(.subheadline).foregroundStyle(Palette.ink2)
+                }
+                .padding(.vertical, 12)
             } else {
                 Button("Standort freigeben", icon: "ort") { recorder.locateOnce() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.level(.secondary))
+                    .padding(.vertical, 8)
             }
         }
         // Beim ersten Öffnen laden, danach erst nach 250 m wieder (wie die Orte).
@@ -65,9 +74,9 @@ struct ServicesPanel: View {
         Button { withAnimation(.snappy) { action() } } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(on ? Palette.accent : Palette.ink)
+                .foregroundStyle(on ? Palette.accentText : Palette.ink)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
                 .background {
                     if on { SelectionPill() } else { Capsule().fill(Palette.surface) }
                 }
@@ -94,8 +103,8 @@ struct ServicesPanel: View {
             } else if list.failed {
                 VStack(alignment: .leading, spacing: 8) {
                     note(String(localized: "Adressen konnten nicht geladen werden."))
-                    Button("Nochmal") { Task { await list.refresh(here, force: true) } }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Palette.accent)
+                    Button("Noch einmal versuchen") { Task { await list.refresh(here, force: true) } }
+                        .buttonStyle(.level(.secondary, small: true))
                 }
             } else if !list.query.trimmingCharacters(in: .whitespaces).isEmpty {
                 note(String(localized: "Nichts gefunden."))
@@ -113,8 +122,8 @@ struct ServicesPanel: View {
         }
         if rows.count > list.shown {
             Button("Mehr zeigen") { list.shown += ServiceList.page }
-                .font(.subheadline.weight(.semibold))
-                .padding(.top, 10)
+                .buttonStyle(.textLink)
+                .padding(.top, 6)
         }
     }
 
@@ -129,9 +138,9 @@ struct ServicesPanel: View {
             Button {
                 withAnimation(.snappy) { explainsAd.toggle() }
             } label: {
-                Text("Warum steht oben eine Anzeige?").foregroundStyle(Palette.accent)
+                Text("Warum steht oben eine Anzeige?")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.textLink(.footnote.weight(.semibold)))
             if explainsAd {
                 Text("Betriebe können je Gegend einen Platz oben in den Adressen kaufen. Er ist immer als Anzeige gekennzeichnet. Die übrige Liste ist nach Entfernung sortiert und nicht käuflich, Bewertungen und Daten bleiben unberührt.")
                     .foregroundStyle(Palette.ink2)
@@ -141,7 +150,7 @@ struct ServicesPanel: View {
         }
         .font(.footnote)
         .foregroundStyle(Palette.ink3)
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
     }
 }
 
@@ -211,12 +220,12 @@ struct AdTag: View {
     }
 }
 
-/// Tierarzt mit Notdienst.
+/// Tierarztpraxis mit Notdienst.
 struct EmergencyTag: View {
     var body: some View {
         Text("Notdienst")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(Palette.kind(.health))
+            .foregroundStyle(Palette.danger)
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(Palette.kind(.health).opacity(0.12), in: Capsule())
             .fixedSize()
@@ -268,7 +277,7 @@ struct ServiceScreen: View {
 
                 if service.emergency {
                     Label("Notdienst", icon: "notfall")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.kind(.health))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.danger)
                         .padding(.top, 14)
                 }
 
@@ -305,20 +314,26 @@ struct ServiceScreen: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 10) {
-            if let tel = service.phoneURL {
-                Button { countTap(); openURL(tel) } label: { buttonLabel(String(localized: "Anrufen")) }
-            }
-            if let web = service.websiteURL {
-                Button { countTap(); openURL(web) } label: { buttonLabel(String(localized: "Website")) }
-            }
-            Button(action: route) { buttonLabel(String(localized: "Route")) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { buttonRow }
+            VStack(spacing: 10) { buttonRow }
         }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(Palette.ink)
+        .buttonStyle(.quiet)
+    }
+
+    @ViewBuilder
+    private var buttonRow: some View {
+        if let tel = service.phoneURL {
+            Button { countTap(); openURL(tel) } label: { buttonLabel(String(localized: "Anrufen")) }
+        }
+        if let web = service.websiteURL {
+            Button { countTap(); openURL(web) } label: { buttonLabel(String(localized: "Website")) }
+        }
+        Button(action: route) { buttonLabel(String(localized: "Route")) }
     }
 
     private func buttonLabel(_ title: String) -> some View {
-        Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 30)
+        Text(title).lineLimit(1).fixedSize()
     }
 
     /// Mit Apple Karten hinführen.

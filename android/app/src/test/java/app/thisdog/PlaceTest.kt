@@ -70,11 +70,11 @@ class PlaceTest {
     @Test fun badges() {
         val p = Place("Zone", "dog_park", "Hundezone", 0, 48.22, 16.39, serverID = "way/1")
         val nine = (1..9).map { CheckIn.of(p, at("2026-10-0$it")) }
-        assertEquals("noch 1 Besuche in Zone", Revier(nine, LocalDate.parse("2026-10-18")).next?.detail)
+        assertEquals("noch 1 Besuch in Zone", Revier(nine, LocalDate.parse("2026-10-18")).next?.detail)
         assertEquals(listOf("stammgast"), Revier(nine + CheckIn.of(p, at("2026-10-12")), LocalDate.parse("2026-10-18")).badges.map { it.id })
         val sundays = listOf("2026-10-11", "2026-10-04", "2026-09-27", "2026-09-20").map { CheckIn.of(p, at(it)) }
-        assertEquals(4, Revier.sundayStreak(sundays, LocalDate.parse("2026-10-18")))
-        assertEquals(0, Revier.sundayStreak(sundays.drop(1), LocalDate.parse("2026-10-18")))
+        // Strähnen wie „4 Sonntage in Folge“ gibt es nicht mehr.
+        assertTrue(Revier(sundays, LocalDate.parse("2026-10-18")).badges.none { it.id == "sonntag" })
         assertEquals("Stellas Revier", CheckIns.revierTitle("Stella")); assertEquals("Max’ Revier", CheckIns.revierTitle("Max"))
     }
 

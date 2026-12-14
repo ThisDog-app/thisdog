@@ -1,5 +1,7 @@
 package app.thisdog.ui
 
+import androidx.compose.foundation.selection.toggleable
+
 import app.thisdog.i18n.L
 import android.Manifest
 import android.content.pm.PackageManager
@@ -64,9 +66,10 @@ fun CalendarSettings(onDismiss: () -> Unit) {
 private fun Setting(title: String, footer: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Die ganze Zeile schaltet; TalkBack liest den Titel mit.
+        Row(Modifier.heightIn(min = 48.dp).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f))
-            Switch(on, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = p.accent, checkedThumbColor = p.surface, checkedBorderColor = p.accent))
         }
         Text(footer, fontSize = 14.sp, color = p.ink2)
     }

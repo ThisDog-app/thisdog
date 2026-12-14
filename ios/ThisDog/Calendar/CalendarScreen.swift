@@ -3,14 +3,17 @@ import SwiftUI
 /// Der Kalender. Zugeklappt eine Spalte: Monat, darunter der gewählte Tag und was demnächst ansteht.
 /// Aufgeklappt und auf dem iPad zwei Hälften, getrennt auf dem Knick: links der Monat, rechts der Tag.
 struct CalendarScreen: View {
-    @Environment(DogStore.self) private var store
+    @Environment(Dogs.self) private var dogs
     @Environment(Account.self) private var account
+    @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var hClass
     /// Kompakt nur beim iPhone im Querformat: wenig Höhe, viel Breite.
     @Environment(\.verticalSizeClass) private var vClass
 
     @State private var selected: Day = .today
-    @State private var editing: DogEvent?
+    @State private var editing: EventEditor.Target?
+    /// Der Ratgeber-Artikel zu einem festen Eintrag (Zecken-Saison, Silvester …), wie in der Web-App.
+    @State private var tip: Tip?
     @State private var showsSettings = false
     @State private var showsAccount = false
     /// Richtung des letzten Monatswechsels, damit der neue Monat von der richtigen Seite kommt.
@@ -21,6 +24,20 @@ struct CalendarScreen: View {
     /// Wo die Leine den Monat verlässt und wo die Zeitleine beginnt, beide im Fenster gemessen.
     @State private var leashExit: CGFloat = 0
     @State private var leashTop: CGFloat = 0
+
+    /// Öffnet den Termin aus einer Mitteilung. Ist er eben erst im Rudel eingetragen worden, kommt er mit dem Abgleich,
+    /// der beim Öffnen läuft – so lange wird kurz gewartet. Gibt es ihn nicht (mehr), bleibt der Kalender offen.
+    private func open(event id: String, day: Day?) async {
+        for attempt in 0..<20 {
+            if let e = dogs.entry(event: id, day: day), let (s, ev) = dogs.event(of: e) {
+                select(e.start)
+                editing = .init(store: s, event: ev, day: e.occurrenceDay)
+                return
+            }
+            if attempt == 0 { Task { await account.sync() } }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
 
     /// Wählt einen Tag; liegt er außerhalb der gezeigten Monate, wird sein Monat der obere.
     private func select(_ d: Day) {
@@ -68,15 +85,28 @@ struct CalendarScreen: View {
                         }
                         .padding(.bottom, 24)
                     }
+                    .defaultScrollAnchor(Self.debugAnchor)
                 }
             }
             .background(Palette.paper)
+            .statusBarFade()
             .clearsTabDock()
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.selection, trigger: selected)
             .task { await demo() }
-            .sheet(item: $editing) { ev in
-                EventEditor(event: ev, isNew: store.event(id: ev.id) == nil)
+            .sheet(item: $editing) { t in
+                EventEditor(event: t.event, isNew: t.store.event(id: t.event.id) == nil, occurrence: t.day, shown: t.shown)
+                    .environment(t.store)
+            }
+            // Mitteilung zu einem Termin angetippt: sein Tag und der Termin selbst.
+            .onChange(of: router.show, initial: true) { _, show in
+                guard case .event(let id, let day)? = show else { return }
+                router.show = nil
+                Task { await open(event: id, day: day) }
+            }
+            .sheet(item: $tip) { tip in
+                NavigationStack { ScrollView { TipDetail(tip: tip).padding(20) }.background(Palette.paper) }
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showsSettings) { CalendarSettings() }
             .sheet(isPresented: $showsAccount) { SettingsScreen() }
@@ -114,7 +144,7 @@ struct CalendarScreen: View {
     /// Rechts oben, an immer derselben Stelle, das laute Plus und klein die selten gebrauchte Glocke.
     private func header(size: CGFloat) -> some View {
         Group {
-            if let entry = NextUp.pick(from: store.entries) {
+            if let entry = NextUp.pick(from: dogs.entries) {
                 Button {
                     withAnimation(.snappy) { select(entry.start) }
                 } label: {
@@ -133,13 +163,8 @@ struct CalendarScreen: View {
             HStack(spacing: 6) {
                 Button { showsSettings = true } label: {
                     LineIcon("glocke", size: 22)
-                        .foregroundStyle(Palette.ink3)
-                        .frame(width: 36, height: 44)
-                        .contentShape(Rectangle())
-                        .contentShape(.hoverEffect, Circle())
-                        .hoverEffect(.highlight)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.symbol)
                 .accessibilityLabel(String(localized: "Erinnerungen und Kalender"))
                 addButton(side: 46)
             }
@@ -148,9 +173,9 @@ struct CalendarScreen: View {
 
     /// Neuer Termin am gewählten Tag.
     private func addButton(side: CGFloat) -> some View {
-        Button { editing = DogEvent(title: "", start: selected) } label: {
+        Button { editing = .init(store: dogs.active, event: DogEvent(title: "", start: selected)) } label: {
             LineIcon("plus", size: side * 0.5)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onAccent)
                 .frame(width: side, height: side)
                 .background(Palette.accent, in: Circle())
                 .contentShape(Circle())
@@ -166,18 +191,25 @@ struct CalendarScreen: View {
     private func monthPane(roomy: Bool, dense: Bool = false, margin: CGFloat, exit: MonthGrid.Exit) -> some View {
         VStack(alignment: .leading, spacing: dense ? 6 : 16) {
             // Der längste Monatsname („September“) muss auch in eine Hälfte passen: lieber kleiner als abgeschnitten.
+            // Passt auch die kleinste Größe nicht (sehr große Schrift), stehen die Buttons unter dem Namen – sonst
+            // würde die Spalte breiter als der Bildschirm und liefe links hinaus.
             ViewThatFits(in: .horizontal) {
                 ForEach(dense ? [26, 24, 22] : roomy ? [36, 32, 28] : [34, 30, 26], id: \.self) { size in
                     monthHeader(size: CGFloat(size))
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    monthTitle(size: dense ? 22 : 26)
+                    HStack(spacing: 8) { monthButtons }
+                }
             }
-            .tint(Palette.ink)
 
             ForEach(periods(in: month)) { p in
-                PeriodLine(entry: p)
+                PeriodLine(entry: p, hasTip: tip(of: p) != nil) { openTip(of: p) }
             }
 
-            MonthGrid(month: month, selected: selection, entries: store.entries, roomy: roomy, dense: dense, exit: exit) { leashExit = $0 }
+            MonthGrid(month: month, selected: selection, entries: dogs.entries, roomy: roomy, dense: dense, exit: exit) { leashExit = $0 }
+                // Sieben Spalten haben feste Breite: Ab den Barrierefreiheitsgrößen bräche „Mo“ sonst in zwei Zeilen.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .id(month)
                 .transition(.push(from: forward ? .trailing : .leading))
         }
@@ -196,9 +228,10 @@ struct CalendarScreen: View {
             .id(next)
             .transition(.push(from: forward ? .trailing : .leading).combined(with: .opacity))
             ForEach(periods(in: next)) { p in
-                PeriodLine(entry: p)
+                PeriodLine(entry: p, hasTip: tip(of: p) != nil) { openTip(of: p) }
             }
-            MonthGrid(month: next, selected: selection, entries: store.entries, roomy: true, exit: .side(margin: 24)) { leashExit = $0 }
+            MonthGrid(month: next, selected: selection, entries: dogs.entries, roomy: true, exit: .side(margin: 24)) { leashExit = $0 }
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .id(next)
                 .transition(.push(from: forward ? .trailing : .leading))
         }
@@ -207,6 +240,14 @@ struct CalendarScreen: View {
     }
 
     private func monthHeader(size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            monthTitle(size: size)
+            Spacer(minLength: 4)
+            monthButtons
+        }
+    }
+
+    private func monthTitle(size: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(month.monthName)
                 .font(.display(size, weight: .medium))
@@ -221,32 +262,41 @@ struct CalendarScreen: View {
                 .contentTransition(.numericText(countsDown: !forward))
                 .lineLimit(1)
                 .fixedSize()
-            Spacer(minLength: 4)
-            if month != Day.today.firstOfMonth {
-                Button("Heute") {
-                    forward = Day.today > month
-                    withAnimation(.snappy) { select(.today) }
-                }
-                .buttonStyle(.bordered)
-                .tint(Palette.accent)
-                .fixedSize()
-            }
-            Button("Vorheriger Monat", icon: "chevron-links") { shift(-1) }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 44)
-            Button("Nächster Monat", icon: "chevron-rechts") { shift(1) }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 44)
         }
-        .buttonStyle(.borderless)
-        .tint(Palette.ink2)
+    }
+
+    @ViewBuilder
+    private var monthButtons: some View {
+        if month != Day.today.firstOfMonth {
+            Button("Heute") {
+                forward = Day.today > month
+                withAnimation(.snappy) { select(.today) }
+            }
+            .buttonStyle(.level(.secondary, small: true))
+            .fixedSize()
+        }
+        Button("Vorheriger Monat", icon: "chevron-links") { shift(-1) }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.symbol(outlined: false))
+        Button("Nächster Monat", icon: "chevron-rechts") { shift(1) }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.symbol(outlined: false))
     }
 
     /// Zeiträume, die in den gezeigten Monat fallen.
+    /// Feste Einträge verweisen auf ihren Ratgeber-Artikel („tipSlug“ in public_events.json).
+    private func tip(of e: CalendarEntry) -> Tip? {
+        e.tipSlug.isEmpty ? nil : dogs.active.tips.first { $0.slug == e.tipSlug }
+    }
+
+    private func openTip(of e: CalendarEntry) {
+        if let t = tip(of: e) { tip = t }
+    }
+
     private func periods(in month: Day) -> [CalendarEntry] {
         let first = month.firstOfMonth
         let last = Day(month.year, month.month, Day.daysIn(year: month.year, month: month.month))
-        return store.entries.filter { $0.isPeriod && $0.start <= last && $0.end >= first }
+        return dogs.entries.filter { $0.isPeriod && $0.start <= last && $0.end >= first }
     }
 
     private func shift(_ n: Int) {
@@ -267,9 +317,15 @@ struct CalendarScreen: View {
         if let i = args.firstIndex(of: "-tag"), i + 1 < args.count, let n = Int(args[i + 1]) { select(Day.today.adding(days: n)) }
         // Zum Ansehen: `-einstellungen` öffnet die Einstellungen.
         if ProcessInfo.processInfo.arguments.contains("-einstellungen") { showsAccount = true }
+        // Zum Ansehen: `-termin Tierarzt` öffnet das erste Vorkommen ab dem gewählten Tag, dessen Titel so beginnt.
+        if let i = args.firstIndex(of: "-termin"), i + 1 < args.count,
+           let e = dogs.entries.first(where: { $0.start >= selected && $0.title.hasPrefix(args[i + 1]) }),
+           let (s, ev) = dogs.event(of: e) {
+            editing = .init(store: s, event: ev, day: e.occurrenceDay)
+        }
         guard ProcessInfo.processInfo.arguments.contains("-vorfuehrung") else { return }
         let today = Day.today
-        let days = Array(Set(store.entries.filter { $0.start >= today && $0.start.firstOfMonth == today.firstOfMonth }.map(\.start))).sorted()
+        let days = Array(Set(dogs.entries.filter { $0.start >= today && $0.start.firstOfMonth == today.firstOfMonth }.map(\.start))).sorted()
         try? await Task.sleep(for: .seconds(1.5))
         for d in days.prefix(4) {
             withAnimation(.snappy(duration: 0.35)) { select(d) }
@@ -283,6 +339,17 @@ struct CalendarScreen: View {
         #endif
     }
 
+    /// Für Bildschirmfotos der Zeitleine: `-blick unten`.
+    static var debugAnchor: UnitPoint? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-blick"), i + 1 < args.count {
+            return ["mitte": UnitPoint(x: 0.5, y: 0.45), "unten": .bottom][args[i + 1]]
+        }
+        #endif
+        return nil
+    }
+
     /// Die Auswahl, die auch die Richtung des Monatswechsels setzt – vor dem Wechsel, sonst
     /// käme der neue Monat beim ersten Mal von der falschen Seite.
     private var selection: Binding<Day> {
@@ -293,12 +360,14 @@ struct CalendarScreen: View {
 
     /// Die Leine beginnt am gewählten Tag.
     private func dayPane(entry: TimeLeash.Entry) -> some View {
-        TimeLeash(start: selected, entries: store.entries, entry: entry) { e in
-            if let id = e.eventID, let ev = store.event(id: id) { editing = ev }
+        TimeLeash(start: selected, entries: dogs.entries, entry: entry) { e in
+            if let (s, ev) = dogs.event(of: e) { editing = .init(store: s, event: ev, day: e.occurrenceDay) } else { openTip(of: e) }
         } onAdd: { day in
-            editing = DogEvent(title: "", start: day)
+            editing = .init(store: dogs.active, event: DogEvent(title: "", start: day))
         } author: { e in
-            e.eventID.flatMap { store.event(id: $0) }.flatMap { account.author(of: $0) }
+            dogs.event(of: e).flatMap { account.author(of: $0.event, in: $0.store) }
+        } talk: { e in
+            account.talk(of: e, in: dogs)
         }
     }
 }
@@ -306,15 +375,25 @@ struct CalendarScreen: View {
 /// Ein Zeitraum über dem Monat, etwa die Zecken-Saison.
 private struct PeriodLine: View {
     let entry: CalendarEntry
+    /// Gibt es einen Ratgeber-Artikel dazu, öffnet Antippen ihn.
+    var hasTip = false
+    var onTip: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(Palette.kind(entry.kind)).frame(width: 6, height: 6)
-            Text(entry.plainTitle).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2)
-            Text(range).font(.footnote).foregroundStyle(Palette.ink3)
-            Spacer(minLength: 0)
+        Button(action: onTip) {
+            HStack(spacing: 7) {
+                Circle().fill(Palette.kind(entry.kind)).frame(width: 6, height: 6)
+                Text(entry.plainTitle).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2)
+                Text(range).font(.footnote).foregroundStyle(Palette.ink3)
+                if hasTip { LineIcon("chevron-rechts", size: 12).foregroundStyle(Palette.ink3) }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!hasTip)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(hasTip ? String(localized: "Öffnet den Ratgeber") : "")
     }
 
     private var range: String {

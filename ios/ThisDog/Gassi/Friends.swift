@@ -88,29 +88,37 @@ final class Friends {
         await refreshCardsIfNeeded()
     }
 
-    /// Ein Link zum Teilen: thisdog.app/freund/<Geheimnis>#k=<Schlüssel der Freundschaft>.
+    /// Ein kurzer Link zum Teilen: thisdog.app/freund/#<Geheimnis>. Der Schlüssel der Freundschaft liegt verschlossen beim
+    /// Server; öffnen kann ihn nur, wer den Link hat (siehe `InviteSecret`).
     func invite() async throws -> URL {
         guard let me = myPack else { throw Api.Failure.notSignedIn }
-        struct Body: Encodable { let pack: Int }
+        struct Body: Encodable { let pack: Int; let lookup: String; let sealedKey: String }
         struct Answer: Decodable { let url: URL; let invite: String }
-        let a: Answer = try await api.post("friends.php", ["action": "invite"], body: Body(pack: me))
         let key = SymmetricKey(size: .bits256)
+        let secret = InviteSecret()
+        let a: Answer = try await api.post("friends.php", ["action": "invite"],
+                                           body: Body(pack: me, lookup: secret.lookup, sealedKey: try secret.seal(key, for: .freund)))
         store.saveFriendKey(invite: a.invite, key: key)
         await account.sync()
         await PushRegistration.askPermission()
-        return URL(string: a.url.absoluteString + "#k=" + Sealing.encode(key)) ?? a.url
+        return InviteSecret.isShortBase(a.url) ? secret.link(base: a.url) : URL(string: a.url.absoluteString + "#k=" + Sealing.encode(key)) ?? a.url
     }
 
-    func accept(secret: String, key: SymmetricKey) async {
+    /// `key`: aus einem alten Link (#k=…); `short`: das Geheimnis eines kurzen Links, das den Schlüssel vom Server öffnet.
+    func accept(secret: String, key: SymmetricKey?, short: InviteSecret? = nil) async {
         guard signedIn, let me = myPack else {
-            message = String(localized: "Melde dich im Rudel an, dann öffne den Link noch einmal.")
+            message = String(localized: "ThisDog richtet gerade dein Konto ein. Öffne den Link gleich noch einmal.")
             account.presentsPack = true
             return
         }
         struct Body: Encodable { let pack: Int; let invite: String }
-        struct Answer: Decodable { let friend: Int; let invite: String }
+        struct Answer: Decodable { let friend: Int; let invite: String; var sealedKey: String? }
         do {
             let a: Answer = try await api.post("friends.php", ["action": "accept"], body: Body(pack: me, invite: secret))
+            guard let key = key ?? a.sealedKey.flatMap({ short?.open($0, for: .freund) }) else {
+                message = String(localized: "Diese Einladung lässt sich nicht öffnen. Bitte um eine neue.")
+                return
+            }
             store.saveFriendKey(invite: a.invite, key: key)
             await account.sync()
             UserDefaults.standard.removeObject(forKey: cardStampKey)
@@ -119,6 +127,8 @@ final class Friends {
             await PushRegistration.askPermission()
         } catch Api.Failure.server(let code) {
             message = switch code {
+            case "not_owner": String(localized: "Das dürfen nur Besitzer:innen.")
+            case "not_started": nil
             case "invite_used": String(localized: "Diese Einladung wurde schon benutzt. Bitte um eine neue.")
             case "invite_expired": String(localized: "Diese Einladung ist abgelaufen. Bitte um eine neue.")
             case "own_pack": String(localized: "Das ist eine Einladung von deinem eigenen Hund.")
@@ -132,7 +142,12 @@ final class Friends {
     func remove(_ f: Friend) async {
         guard let me = myPack else { return }
         struct Body: Encodable { let pack: Int; let friend: Int }
-        let _: Ok? = try? await api.post("friends.php", ["action": "remove"], body: Body(pack: me, friend: f.pack))
+        do {
+            let _: Ok = try await api.post("friends.php", ["action": "remove"], body: Body(pack: me, friend: f.pack))
+        } catch Api.Failure.server("not_owner") {
+            message = String(localized: "Das dürfen nur Besitzer:innen.")
+            return
+        } catch {}
         store.removeFriendKey(invite: f.invite)
         list.removeAll { $0.pack == f.pack }
         live.removeAll { $0.pack == f.pack }
@@ -163,10 +178,33 @@ final class Friends {
 
     // MARK: Unterwegs
 
-    /// Ein Punkt der eigenen Runde – höchstens alle 20 Sekunden an die Freunde.
+    /// Um den Startpunkt (meist die Haustür) geht keine Position an Freunde – weder beim Losgehen noch auf dem Rückweg.
+    nonisolated static let privateRadius: Double = 200
+
+    /// Wo die laufende Runde begann – gemerkt, damit es auch nach einem Neustart der App derselbe Punkt bleibt.
+    private static let originKey = "freunde.start"
+
+    /// Der Startpunkt der Runde, die `startedAt` begann; beim ersten Punkt einer neuen Runde ist es dieser.
+    static func origin(for startedAt: Date, here: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+        let started = startedAt.timeIntervalSince1970
+        if let a = UserDefaults.standard.array(forKey: originKey) as? [Double], a.count == 3, abs(a[0] - started) < 1 {
+            return CLLocationCoordinate2D(latitude: a[1], longitude: a[2])
+        }
+        UserDefaults.standard.set([started, here.latitude, here.longitude], forKey: originKey)
+        return here
+    }
+
+    /// Darf dieser Punkt an Freunde gehen? Erst ab `privateRadius` Luftlinie vom Start.
+    nonisolated static func shareable(_ here: CLLocationCoordinate2D, origin: CLLocationCoordinate2D) -> Bool {
+        Track.distance(here, origin) >= privateRadius
+    }
+
+    /// Ein Punkt der eigenen Runde – höchstens alle 20 Sekunden an die Freunde, nie innerhalb von 200 m um den Start.
     func walked(to here: CLLocationCoordinate2D, startedAt: Date) {
         LastPlace.save(here)
+        let origin = Self.origin(for: startedAt, here: here)
         guard signedIn, let me = myPack, !list.isEmpty else { return }
+        guard Self.shareable(here, origin: origin) else { return }
         if let lastSent, Date().timeIntervalSince(lastSent) < Self.interval { return }
         lastSent = Date()
         let started = Int(startedAt.timeIntervalSince1970)
@@ -260,7 +298,7 @@ final class Friends {
         content.title = String(localized: "\(f.name) ist unterwegs")
         content.body = String(localized: "Ganz in eurer Nähe, etwa \(WalkText.distance(meters)). Bei Gassi siehst du, wo.")
         content.sound = .default
-        content.userInfo = ["friendNearby": friendPack]
+        content.userInfo = ["friendNearby": friendPack, NoticeTarget.Key.kind: NoticeTarget.Kind.friend]
         // Wie eine Nachricht von einer Person: mit dem Foto des befreundeten Hundes.
         let shown = await PersonNotification.content(content, from: f.name, image: f.photo?.jpegData(compressionQuality: 0.8),
                                                      id: "freund-\(friendPack)", conversation: "freund-\(friendPack)")

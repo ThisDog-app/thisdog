@@ -36,7 +36,7 @@ object Beispiel {
         s.save(HealthNote(d = t.addingDays(-16).iso, tags = listOf("Zecke"), text = "Am Hals entfernt, Stelle leicht gerötet."))
     }
 
-    /** `adressen`: Adressen rund um den Standort, mit einem gesponserten Hundefriseur (für den Reiter „Adressen“). */
+    /** `adressen`: Adressen rund um den Standort, mit einem gesponserten Hundesalon (für den Reiter „Adressen“). */
     fun services(at: LatLng): app.thisdog.gassi.Services {
         fun s(n: Int, kind: String, label: String, name: String, dLat: Double, dLon: Double, street: String?, phone: String? = null, website: String? = null,
               hours: String? = null, emergency: Boolean = false) =
@@ -64,7 +64,7 @@ object Beispiel {
             lostNote = "Ängstlich, nicht rufen. Rotes Halsband."))
     }
 
-    /** Check-ins an Wiener Orten der letzten Wochen, mit vier Sonntagen in Folge (wie seedCheckIns auf iOS). */
+    /** Check-ins an Wiener Orten der letzten Wochen (wie seedCheckIns auf iOS). */
     fun seedCheckIns(store: app.thisdog.data.DogStore) {
         if (store.checkIns.isNotEmpty()) return
         fun place(id: String?, name: String, kind: String, lat: Double, lon: Double) =

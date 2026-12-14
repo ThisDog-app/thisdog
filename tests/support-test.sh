@@ -35,7 +35,7 @@ check "Über das Formular, ohne Code" "$(send '{"kind":"idee","email":"ben@examp
 check "Falscher Code wird abgelehnt" "$(send '{"kind":"frage","email":"a@example.org","text":"Hallo zusammen","code":"0V5-H00-0CH"}')" '{"error":"invalid_code"}'
 check "Ohne E-Mail-Adresse nicht" "$(send '{"kind":"frage","email":"nein","text":"Hallo zusammen"}')" '{"error":"invalid_email"}'
 check "Programme, die das versteckte Feld füllen, landen nirgends" "$(send '{"kind":"frage","email":"bot@example.org","text":"Kauf jetzt","website":"spam"}') $(sqlite3 "$T/daten/app.sqlite" 'SELECT COUNT(*) FROM support_requests')" '{"number":"T-0000"} 2'
-check "Benachrichtigung an den Betreiber mit Antwortadresse, Bestätigung an den Absender" "$(grep -c 'Reply-To: anna@example.org\|Betreff: Deine Anfrage bei ThisDog (T-0001)' "$T/daten/mail-dev.log")" "2"
+check "Benachrichtigung an den Betreiber mit Antwortadresse, Bestätigung an die anfragende Person" "$(grep -c 'Reply-To: anna@example.org\|Betreff: Deine Anfrage bei ThisDog (T-0001)' "$T/daten/mail-dev.log")" "2"
 check "Admin sieht beide" "$(curl -s -H "$ADM" "$U/admin-support.php" | grep -c 'class="anfrage"')" "2"
 check "Erledigen" "$(curl -s -o /dev/null -w "%{http_code}" -H "$ADM" -H "Origin: $U" -H "Content-Type: application/json" -d '{"id":1,"status":"erledigt"}' "$U/admin-support.php?action=status")" "200"
 check "Danach nur noch eine offen" "$(curl -s -H "$ADM" "$U/admin-support.php" | grep -c 'class="anfrage"')" "1"

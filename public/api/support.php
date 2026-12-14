@@ -22,13 +22,14 @@ try {
 	if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') respond(['error' => 'method_not_allowed'], 405);
 	$body = json_decode((string) file_get_contents('php://input'), true) ?: $_POST;
 	// Ein verstecktes Feld, das nur Programme ausfüllen.
-	if (trim((string) ($body['website'] ?? '')) !== '') respond(['number' => 'T-0000']);
+	if (trim(str_in($body, 'website')) !== '') respond(['number' => 'T-0000']);
 	if (!rate_ok('support', 5, 900)) respond(['error' => 'rate_limited'], 429);
 
-	$kind = (string) ($body['kind'] ?? '');
-	$email = strtolower(trim((string) ($body['email'] ?? '')));
-	$text = trim((string) ($body['text'] ?? ''));
-	$code = strtoupper(trim((string) ($body['code'] ?? '')));
+	foreach (['kind', 'email', 'text', 'code'] as $k) if (isset($body[$k]) && !is_string($body[$k])) respond(['error' => 'bad_request'], 422);
+	$kind = str_in($body, 'kind');
+	$email = strtolower(trim(str_in($body, 'email')));
+	$text = trim(str_in($body, 'text'));
+	$code = strtoupper(trim(str_in($body, 'code')));
 	if (!isset(REQUEST_KINDS[$kind])) respond(['error' => 'invalid_kind'], 422);
 	if (!filter_var($email, FILTER_VALIDATE_EMAIL)) respond(['error' => 'invalid_email'], 422);
 	if (mb_strlen($text) < 5 || mb_strlen($text) > 5000) respond(['error' => 'invalid_text'], 422);
@@ -36,7 +37,8 @@ try {
 
 	$pdo = db();
 	$session = current_session($pdo);
-	$number = create_request($pdo, $kind, $email, $text, $code, $session ? (int) $session['account_id'] : null, ($body['via'] ?? '') === 'app' ? 'app' : 'web');
+	$own = $session !== null && strcasecmp((string) ($session['email'] ?? ''), $email) === 0;
+	$number = create_request($pdo, $kind, $email, $text, $code, $session ? (int) $session['account_id'] : null, ($body['via'] ?? '') === 'app' ? 'app' : 'web', $own);
 	respond(['number' => $number]);
 } catch (Throwable $e) {
 	error_log('[stella] support: ' . $e->getMessage());

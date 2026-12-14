@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +51,7 @@ fun FeedingSection() {
             Title(L.t("Futtermenge"))
             Column {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(grams?.let(::n0) ?: "–", fontFamily = DisplayNarrow, fontWeight = FontWeight.Bold, fontSize = 96.sp, lineHeight = 96.sp, color = p.accent)
+                    Text(grams?.let(::n0) ?: "–", fontFamily = DisplayNarrow, fontWeight = FontWeight.Bold, fontSize = 96.sp, lineHeight = 96.sp, color = p.accentText)
                     Text(L.t("g am Tag"), fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 22.sp, color = p.ink, modifier = Modifier.padding(bottom = 14.dp))
                 }
                 if (grams != null && set.meals > 1) Text("${set.meals} × ${n0(grams / set.meals)} g", fontFamily = DisplayNarrow, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = p.ink)
@@ -60,15 +62,18 @@ fun FeedingSection() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(L.t("Energie je 100 g"), color = p.ink, modifier = Modifier.weight(1f)); Text(L.t("%1\$s kcal", n0(set.kcalPer100g)), color = p.ink)
                     Spacer(Modifier.width(10.dp))
-                    Step("−", L.t("Weniger")) { s.save(set.copy(kcalPer100g = (set.kcalPer100g - 5).coerceAtLeast(30.0))) }
+                    Step("−", L.t("Energie verringern")) { s.save(set.copy(kcalPer100g = (set.kcalPer100g - 5).coerceAtLeast(30.0))) }
                     Spacer(Modifier.width(6.dp))
-                    Step("+", L.t("Mehr")) { s.save(set.copy(kcalPer100g = (set.kcalPer100g + 5).coerceAtMost(600.0))) }
+                    Step("+", L.t("Energie erhöhen")) { s.save(set.copy(kcalPer100g = (set.kcalPer100g + 5).coerceAtMost(600.0))) }
                 }
                 Text(L.t("Steht auf der Verpackung, oft als „umsetzbare Energie“."), fontSize = 12.sp, color = p.ink3)
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label(L.t("Mahlzeiten am Tag"))
-                ReiterLeiste((1..4).map { it to "$it" }, set.meals) { m -> s.save(set.copy(meals = m)) }
+                ReiterLeiste((1..4).map { it to "$it" }, set.meals, describe = { if (it == 1) L.t("1 Mahlzeit am Tag") else L.t("%1\$s Mahlzeiten am Tag", it) }) { m -> s.save(set.copy(meals = m)) }
+                // Das teilt nur die Menge auf. Was im Tagesplan zum Abhaken steht, legen Besitzer:innen in der Übergabe fest.
+                val planned = s.handover.meals.size
+                Text(if (planned > 0) L.t("Im Tagesplan stehen %1\$s Mahlzeiten aus der Übergabe (Hund › Übergabe).", planned) else L.t("Uhrzeiten zum Abhaken im Tagesplan legst du unter Hund › Übergabe fest."), fontSize = 12.sp, color = p.ink3)
             }
             if (pr.targetWeightKg != null && pr.targetWeightKg != pr.weightKg) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label(L.t("Rechnen mit"))
@@ -174,8 +179,8 @@ private fun AsphaltLine(surface: Double, color: Color) {
 @Composable
 private fun Step(sign: String, label: String, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(p.surface).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(sign, fontSize = 22.sp, color = p.accent, modifier = Modifier.padding(bottom = 2.dp).semantics { contentDescription = label })
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(p.surface).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Text(sign, fontSize = 22.sp, color = p.accentText, modifier = Modifier.padding(bottom = 2.dp).clearAndSetSemantics { })
     }
 }
 
@@ -187,7 +192,7 @@ private fun Step(sign: String, label: String, onClick: () -> Unit) {
 @Composable
 fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (selected) p.accent else p.ink,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) p.soft else p.surface)
+    Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (selected) p.accentText else p.ink,
+        modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(50)).background(if (selected) p.soft else p.surface)
             .border(1.dp, if (selected) p.accent.copy(alpha = .4f) else p.line, RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp))
 }

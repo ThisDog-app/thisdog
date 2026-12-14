@@ -31,7 +31,7 @@ struct FeedingSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(grams.map { Self.n0($0) } ?? "–")
-                        .font(.display(96, weight: .bold, width: 75)).foregroundStyle(Palette.accent)
+                        .font(.display(96, weight: .bold, width: 75)).foregroundStyle(Palette.accentText)
                         .contentTransition(.numericText()).monospacedDigit()
                     Text("g am Tag").font(.display(22, weight: .medium)).foregroundStyle(Palette.ink)
                 }
@@ -101,7 +101,7 @@ struct FeedingSection: View {
         Button(action: action) {
             Text(label).font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .foregroundStyle(selected ? Palette.accent : Palette.ink)
+                .foregroundStyle(selected ? Palette.accentText : Palette.ink)
                 .background(selected ? Palette.soft : Palette.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(selected ? Palette.accent.opacity(0.4) : Palette.line))
         }
@@ -213,13 +213,15 @@ struct AsphaltSection: View {
     private func content(air: Double, surface: Double, reason: String) -> some View {
         let paws = Calc.paws(surface: surface)
         let color: Color = switch paws { case .ok: Palette.kind(.seasonal); case .warn: Palette.kind(.warning); case .bad: Palette.kind(.health) }
+        // Als Schrift: Gelb wäre unlesbar (1,8:1) – dunklere Töne, die Farbe trägt die Linie darunter.
+        let text: Color = switch paws { case .ok: Palette.ink; case .warn: Palette.verdictText(.warn); case .bad: Palette.danger }
         return VStack(alignment: .leading, spacing: 14) {
             Text("Asphalt").font(.display(20, weight: .semibold)).foregroundStyle(Palette.ink)
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("\(Self.n0(surface)) °C").font(.display(36, weight: .bold, width: 75)).foregroundStyle(color)
+                Text("\(Self.n0(surface)) °C").font(.display(36, weight: .bold, width: 75)).foregroundStyle(text)
                     .contentTransition(.numericText()).monospacedDigit()
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(paws.label).font(.headline).foregroundStyle(color)
+                    Text(paws.label).font(.headline).foregroundStyle(text)
                     Text("Belag jetzt bei \(Self.n0(air)) °C Luft, \(reason)")
                         .font(.subheadline).foregroundStyle(Palette.ink2)
                 }

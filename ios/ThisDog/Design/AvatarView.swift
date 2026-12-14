@@ -20,7 +20,7 @@ struct AvatarView: View {
                 } else {
                     Text(String(name.prefix(1)).uppercased())
                         .font(.display(size * 0.45, weight: .semibold, relativeTo: .headline))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(Palette.accentText)
                 }
             }
         }
@@ -32,6 +32,7 @@ struct AvatarView: View {
 }
 
 /// Ein Avatar, den man antippt, um ein Foto zu wählen. Ist eins gesetzt, lässt es sich auch entfernen.
+/// Nach der Auswahl wählt man den Ausschnitt (`AvatarCropper`); gespeichert wird genau der.
 struct AvatarPicker: View {
     @Environment(DogStore.self) private var store
     let id: String
@@ -43,6 +44,8 @@ struct AvatarPicker: View {
     @State private var item: PhotosPickerItem?
     @State private var asksAction = false
     @State private var picks = false
+    @State private var cropping: CropRequest?
+    @State private var failed = false
 
     var body: some View {
         let image = store.avatarImage(id)
@@ -74,11 +77,13 @@ struct AvatarPicker: View {
         .onChange(of: item) { _, new in
             guard let new else { return }
             Task {
-                if let data = try? await new.loadTransferable(type: Data.self) {
-                    withAnimation(.snappy) { store.setAvatar(id, photo: data) }
-                }
+                if let image = await PickedPhoto.image(new) { cropping = CropRequest(image: image) } else { failed = true }
                 item = nil
             }
         }
+        .avatarCropper($cropping) { image, crop in
+            withAnimation(.snappy) { if !store.setAvatar(id, image: image, crop: crop) { failed = true } }
+        }
+        .alert("Dieses Foto ließ sich nicht verwenden.", isPresented: $failed) { Button("OK") {} }
     }
 }

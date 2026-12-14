@@ -59,7 +59,14 @@ fun RemoteImage(url: String, modifier: Modifier, scale: ContentScale = ContentSc
     val img by produceState(imageCache[url], url) {
         if (value == null) value = Graph.account.api.bytes(url)?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }?.also { imageCache[url] = it }
     }
-    Box(modifier.background(p.surface)) { img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = scale) } }
+    // Bis das Bild da ist (oder wenn es nicht kommt): zarte Fläche mit Pfote statt eines leeren weißen Kastens.
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) { kotlinx.coroutines.delay(15_000); if (img == null) failed = true }
+    Box(modifier.background(p.soft), contentAlignment = Alignment.Center) {
+        val shown = img
+        if (shown != null) Image(shown, null, Modifier.fillMaxSize(), contentScale = scale)
+        else LineIcon(if (failed) Sym.OFFLINE else Sym.PAW, p.accent.copy(alpha = .5f), 28.dp)
+    }
 }
 
 /** Fotos eines Ortes nebeneinander; Antippen zeigt sie groß. */
@@ -117,10 +124,14 @@ fun rememberPhotoPicker(onFail: () -> Unit = {}, onPhoto: (ByteArray) -> Unit): 
     val take: (Uri) -> Unit = { uri ->
         scope.launch {
             val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { src.read(uri) }
+            // Das Original der Kamera (volle Größe, mit Ort in den Metadaten) bleibt nicht im Cache liegen.
+            if (uri == src.pending) { runCatching { context.contentResolver.delete(uri, null, null) }; src.pending = null }
             if (jpeg != null) onPhoto(jpeg) else onFail()
         }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) src.pending?.let(take) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) src.pending?.let(take) else src.pending?.let { runCatching { context.contentResolver.delete(it, null, null) }; src.pending = null }
+    }
     val library = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(take) }
     return { camera.launch(src.cameraUri()) } to { library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
@@ -147,18 +158,19 @@ fun PhotosSection(place: Place, onUploaded: () -> Unit) {
         if (PlaceService.hasFace(jpeg)) face = jpeg else upload(jpeg)
     }
     face?.let { jpeg ->
-        AlertDialog(onDismissRequest = { face = null }, containerColor = p.paper,
+        AppDialog(onDismissRequest = { face = null },
             title = { Text(L.t("Auf dem Foto ist ein Gesicht zu sehen.")) },
-            text = { Text(L.t("Fotos von Orten zeigen besser keine Menschen, die man erkennen kann.")) },
-            confirmButton = { TextButton({ face = null; upload(jpeg) }) { Text(L.t("Trotzdem hochladen"), color = p.accent) } },
-            dismissButton = { TextButton({ face = null }) { Text(L.t("Abbrechen"), color = p.ink) } })
+            text = { Text(L.t("Fotos von Orten zeigen besser keine Menschen, die man erkennen kann.")) }) {
+            DialogConfirm(L.t("Trotzdem hochladen")) { face = null; upload(jpeg) }
+            DialogCancel { face = null }
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(L.t("Fotos"), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = p.ink, modifier = Modifier.weight(1f))
             if (Graph.account.signedIn && place.serverID != null) Box {
                 Row(Modifier.clip(RoundedCornerShape(50)).clickable { menu = true }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Sym.ADD, p.accent, 18.sp); Spacer(Modifier.width(4.dp)); Text(L.t("Foto hinzufügen"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
+                    Icon(Sym.ADD, p.accent, 18.sp); Spacer(Modifier.width(4.dp)); Text(L.t("Foto hinzufügen"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.accentText)
                 }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(L.t("Foto aufnehmen")) }, { menu = false; camera() }, leadingIcon = { Icon(Sym.CAMERA, p.ink, 18.sp) })
@@ -240,37 +252,46 @@ fun CheckSheet(place: Place, onDismiss: () -> Unit, onDone: (String) -> Unit) {
         if (PlaceService.hasFace(it)) faceShot = it else photos[slot] = it
     }
     faceShot?.let { jpeg ->
-        AlertDialog(onDismissRequest = { faceShot = null }, containerColor = p.paper,
+        AppDialog(onDismissRequest = { faceShot = null },
             title = { Text(L.t("Auf dem Foto ist ein Gesicht zu sehen.")) },
-            text = { Text(L.t("Fotos von Orten zeigen besser keine Menschen, die man erkennen kann.")) },
-            confirmButton = { TextButton({ faceShot = null; photos[slot] = jpeg }) { Text(L.t("Trotzdem verwenden"), color = p.accent) } },
-            dismissButton = { TextButton({ faceShot = null; camera() }) { Text(L.t("Neues Foto"), color = p.ink) } })
+            text = { Text(L.t("Fotos von Orten zeigen besser keine Menschen, die man erkennen kann.")) }) {
+            DialogConfirm(L.t("Trotzdem verwenden")) { faceShot = null; photos[slot] = jpeg }
+            DialogCancel(L.t("Neues Foto")) { faceShot = null; camera() }
+        }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.paper, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    /** `true`, wenn die Prüfung gesichert ist (beim Server oder ohne Netz auf dem Gerät); sonst steht der Grund im Blatt. */
+    suspend fun save(): Boolean {
+        if (saving) return false
+        val at = here ?: return false; val id = place.serverID ?: return false
+        saving = true; message = null
+        val a = answers.filterKeys { it in place.features }.mapKeys { it.key.key }
+        val jpegs = slots.mapNotNull { photos[it] }
+        try {
+            val cid = PlaceService.check(Graph.account.api, id, a, at, System.currentTimeMillis() / 1000)
+            slots.zip(jpegs).forEach { (s, d) -> runCatching { PlaceService.uploadPhoto(Graph.account.api, id, d, s, cid) } }
+            onDone(L.t("Geprüft. Die Angaben und Fotos sind jetzt zu sehen.")); onDismiss()
+            return true
+        } catch (e: Api.Failure.Offline) {
+            CheckQueue.add(context, place, a, at, jpegs)
+            onDone(L.t("Ohne Netz gesichert. Die Prüfung geht raus, sobald du wieder online bist.")); onDismiss()
+            return true
+        } catch (e: Api.Failure.Server) {
+            message = if (e.code == "too_far") L.t("Zu weit vom Ort entfernt.") else L.t("Nicht gesichert. Versuche es noch einmal.")
+        } catch (e: Exception) { message = L.t("Nicht gesichert. Versuche es noch einmal.") }
+        finally { saving = false }
+        return false
+    }
+    // Angetippte Antworten oder Fotos vom Ort: Schließen fragt erst. Sichern geht nur vollständig und vor Ort.
+    val wache = EntwurfWache(answers.isNotEmpty() || photos.isNotEmpty(), EntwurfText.pruefung, sichern = {
+        if (!complete || !near) { message = if (near) L.t("Es fehlen noch Antworten oder Fotos.") else L.t("Zu weit vom Ort entfernt."); false } else save()
+    }, verwerfen = onDismiss)
+    EntwurfBlatt(wache, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onDismiss) { Text(L.t("Abbrechen"), color = p.ink2) }
+                BarCancel(onClick = wache::schliessen)
                 Text(L.t("Vor Ort prüfen"), fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                TextButton({
-                    val at = here ?: return@TextButton; val id = place.serverID ?: return@TextButton
-                    saving = true; message = null
-                    val a = answers.filterKeys { it in place.features }.mapKeys { it.key.key }
-                    val jpegs = slots.mapNotNull { photos[it] }
-                    scope.launch {
-                        try {
-                            val cid = PlaceService.check(Graph.account.api, id, a, at, System.currentTimeMillis() / 1000)
-                            slots.zip(jpegs).forEach { (s, d) -> runCatching { PlaceService.uploadPhoto(Graph.account.api, id, d, s, cid) } }
-                            onDone(L.t("Geprüft. Die Angaben und Fotos sind jetzt zu sehen.")); onDismiss()
-                        } catch (e: Api.Failure.Offline) {
-                            CheckQueue.add(context, place, a, at, jpegs)
-                            onDone(L.t("Ohne Netz gesichert. Die Prüfung geht raus, sobald du wieder online bist.")); onDismiss()
-                        } catch (e: Api.Failure.Server) {
-                            message = if (e.code == "too_far") L.t("Zu weit vom Ort entfernt.") else L.t("Nicht gesichert. Versuche es noch einmal.")
-                        } catch (e: Exception) { message = L.t("Nicht gesichert. Versuche es noch einmal.") }
-                        saving = false
-                    }
-                }, enabled = !saving && complete && near) { Text(L.t("Sichern"), color = if (!saving && complete && near) p.accent else p.ink3, fontWeight = FontWeight.SemiBold) }
+                TextButton({ scope.launch { save() } }, enabled = !saving && complete && near, modifier = Modifier.heightIn(min = 48.dp).unavailable(!saving && complete && near)) { Text(L.t("Sichern"), color = p.accentText, fontWeight = FontWeight.SemiBold) }
             }
             val green = Color(0xFF1F6F4A)
             Text(when { distance == null -> L.t("Standort wird gesucht …"); near -> L.t("Du bist am Ort, %1\$s entfernt", WalkText.distance(distance)); else -> L.t("Noch %1\$s bis zum Ort", WalkText.distance(distance)) },
@@ -288,7 +309,7 @@ fun CheckSheet(place: Place, onDismiss: () -> Unit, onDone: (String) -> Unit) {
                             // Freiwillige Merkmale lassen sich durch erneutes Antippen wieder offen lassen.
                             SegmentedButton(selected = answers[f] == v, onClick = { if (!f.requiredForCheck && answers[f] == v) answers.remove(f) else answers[f] = v },
                                 shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {},
-                                colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accent)) { Text(t, fontSize = 13.sp) }
+                                colors = SegmentedButtonDefaults.colors(activeContainerColor = p.soft, activeContentColor = p.accentText)) { Text(t, fontSize = 13.sp) }
                         }
                     }
                 }
@@ -302,7 +323,7 @@ fun CheckSheet(place: Place, onDismiss: () -> Unit, onDone: (String) -> Unit) {
                         .then(if (bmp == null) Modifier.border(1.5.dp, p.accent, RoundedCornerShape(14.dp)) else Modifier)
                         .clickable { slot = s; camera() }, contentAlignment = Alignment.Center) {
                         if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(Sym.CAMERA, p.accent, 22.sp)
-                        Text(s, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (bmp == null) p.accent else Color.White,
+                        Text(s, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (bmp == null) p.accentText else Color.White,
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
                     }
                 }

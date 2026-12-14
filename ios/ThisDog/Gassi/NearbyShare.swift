@@ -127,8 +127,17 @@ final class NearbyShare: NSObject {
         }
     }
 
+    /// Nur eine Freundes-Einladung von thisdog.app gilt – nie ein Anmelde- oder Rudel-Link: Wer in der Hundewiese
+    /// „Freunde werden“ antippt, darf damit weder in ein fremdes Konto noch in ein fremdes Rudel geraten.
+    nonisolated static func isFriendLink(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host() == "thisdog.app" else { return false }
+        if let short = InviteSecret.parse(url) { return short.purpose == .freund }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        return parts.count == 2 && parts[0] == "freund" && Sealing.key(fromFragment: url) != nil
+    }
+
     private func received(_ data: Data) {
-        guard let text = String(data: data, encoding: .utf8), let url = URL(string: text) else {
+        guard let text = String(data: data, encoding: .utf8), let url = URL(string: text), Self.isFriendLink(url) else {
             phase = .failed(String(localized: "Das hat nicht geklappt. Zeig stattdessen den QR-Code."))
             return
         }

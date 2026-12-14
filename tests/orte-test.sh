@@ -118,8 +118,8 @@ check "Nach dem Ansehen für alle" "$(namen | grep -c Geheimwiese)" "1"
 echo "Prüfen"
 php -r '$p = new PDO("sqlite:'"$T"'/daten/places.sqlite"); $p->exec("INSERT OR REPLACE INTO places VALUES (\"node/2\", \"Hundezone\", \"dog_park\", 48.2194, 16.3942, 1, 1)"); $p->exec("INSERT OR REPLACE INTO place_facts VALUES (\"node/2\", \"water\", 1, \"wien\")");'
 CHK='{"id":"node/2","answers":{"off_leash":1,"fenced":1,"water":0,"clean":1,"grass":1,"shade":0,"bench":1},"lat":48.2195,"lon":16.3943}'
-check "Nur Erkunder dürfen prüfen" "$(curl -s -o /dev/null -w "%{http_code}" -H "$ANNA" -H "Content-Type: application/json" -d "$CHK" "$U/api/place.php?action=check")" "403"
-check "Erkunder eintragen" "$(post "$ADM" scout_add '{"email":"anna@example.org"}')" "200"
+check "Nur Erkunder:innen dürfen prüfen" "$(curl -s -o /dev/null -w "%{http_code}" -H "$ANNA" -H "Content-Type: application/json" -d "$CHK" "$U/api/place.php?action=check")" "403"
+check "Erkunder:in eintragen" "$(post "$ADM" scout_add '{"email":"anna@example.org"}')" "200"
 check "Unvollständig wird abgelehnt" "$(curl -s -H "$ANNA" -H "Content-Type: application/json" -d '{"id":"node/2","answers":{"water":1},"lat":48.2195,"lon":16.3943}' "$U/api/place.php?action=check" | php -r '$d = json_decode(stream_get_contents(STDIN), true); echo $d["error"];')" "incomplete"
 check "Zu weit weg wird abgelehnt" "$(curl -s -H "$ANNA" -H "Content-Type: application/json" -d "${CHK/48.2195/48.23}" "$U/api/place.php?action=check" | php -r '$d = json_decode(stream_get_contents(STDIN), true); echo $d["error"];')" "too_far"
 CID=$(curl -s -H "$ANNA" -H "Content-Type: application/json" -d "$CHK" "$U/api/place.php?action=check" | php -r '$d = json_decode(stream_get_contents(STDIN), true); echo $d["check"]["id"];')
@@ -133,7 +133,7 @@ check "Meine Prüfungen" "$(curl -s -H "$ANNA" "$U/api/place.php?action=mine" | 
 
 echo "Admin"
 check "Gemeldeter Ort steht auf der Admin-Seite" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'data-id="node/2"')" "1"
-check "Neuer Ort von Nutzern steht dort" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'Wiese am Schützenhaus')" "1"
+check "Neuer Ort von Nutzer:innen steht dort" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'Wiese am Schützenhaus')" "1"
 check "Meldung erledigen" "$(post "$ADM" resolve '{"id":"node/2"}')" "200"
 check "Danach nicht mehr gemeldet" "$(curl -s -H "$ADM" "$U/admin-orte.php" | grep -c 'data-id="node/2"')" "0"
 NID=$(php -r '$p = new PDO("sqlite:'"$T"'/daten/app.sqlite"); echo $p->query("SELECT id FROM own_places WHERE by_user = 1")->fetchColumn();')

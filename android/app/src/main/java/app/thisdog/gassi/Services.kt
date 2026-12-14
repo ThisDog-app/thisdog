@@ -18,7 +18,7 @@ import java.util.Locale
 data class Service(
     val id: String, val kind: String, val label: String, val name: String, val lat: Double, val lon: Double,
     val street: String? = null, val city: String? = null, val phone: String? = null, val website: String? = null, val hours: String? = null,
-    /** Nur bei Tierärzten mit Notdienst. */
+    /** Nur bei Tierarztpraxen mit Notdienst. */
     val emergency: Boolean = false,
     @Transient val ad: Ad? = null,
 ) {
@@ -41,7 +41,7 @@ enum class ServiceKind(val key: String, val icon: String) {
 
     /** Der Chip, in der Mehrzahl. */
     val chip: String get() = when (this) {
-        VET -> L.t("Tierärzte"); GROOMER -> L.t("Hundefriseure"); SHOP -> L.t("Tierbedarf"); SCHOOL -> L.t("Hundeschulen")
+        VET -> L.t("Tierärzt:innen"); GROOMER -> L.t("Hundefriseur:innen"); SHOP -> L.t("Tierbedarf"); SCHOOL -> L.t("Hundeschulen")
         SHELTER -> L.t("Tierheime"); BOARDING -> L.t("Pensionen"); CAFE -> L.t("Lokale")
     }
 
@@ -67,7 +67,10 @@ object ServiceFilter {
     fun matches(s: Service, query: String): Boolean {
         val q = query.trim()
         if (q.isEmpty()) return true
-        return listOfNotNull(s.name, s.label, s.street).any { it.contains(q, ignoreCase = true) }
+        val chip = ServiceKind.entries.find { it.key == s.kind }?.chip
+        // Gegenderte Art („Tierärzt:innen“) zusätzlich in der gewohnten Mehrzahl („Tierärzte“) suchbar.
+        val fields = listOfNotNull(s.name, s.label, s.street, chip, chip?.replace(":innen", "e"))
+        return fields.any { it.contains(q, ignoreCase = true) }
     }
 
     fun matches(s: Service, kind: String?, query: String) = (kind == null || s.kind == kind) && matches(s, query)

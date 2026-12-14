@@ -1,0 +1,31 @@
+{
+  "beschreibung": "Gemeinsame Beispiele für Termin-Serien mit Ausnahmen. iOS (SeriesTests.swift) und Android (SerienTest.kt) lesen dieselben Datensätze (Art „event“, so wie sie entschlüsselt aus dem Abgleich kommen), lösen sie mit CalendarBuilder.expand am Tag „heute“ auf und müssen genau diese Vorkommen liefern (verglichen nach Beginn, dann Kennung). Ausnahme = Termin mit Kennung <Serie>@<JJJJ-MM-TT> (Tag laut Regel); leerer start = abgesagt. original: Tag laut Regel bei einzeln verschobenen Vorkommen, sonst leer.",
+  "heute": "2026-11-14",
+  "datensaetze": [
+    { "id": "evt_hs", "title": "Hundeschule", "start": "2026-11-05", "time": "18:00", "endTime": "19:00", "kind": "personal", "repeat": "weekly", "repeatUntil": "2026-12-10", "u": 1 },
+    { "id": "evt_hs@2026-11-19", "title": "Hundeschule", "start": "", "u": 2 },
+    { "id": "evt_hs@2026-11-26", "title": "Hundeschule (Halle)", "start": "2026-11-27", "time": "17:00", "endTime": "18:00", "notes": "In der Halle", "repeat": "", "repeatUntil": "", "u": 3, "neuesFeld": 1 },
+    { "id": "evt_hs@2026-11-20", "title": "Hundeschule", "start": "", "u": 4 },
+    { "id": "evt_weg@2026-11-20", "title": "Serie gibt es nicht mehr", "start": "2026-11-20", "u": 5 },
+    { "id": "evt_tierarzt", "title": "Tierarzt", "start": "2026-11-21", "time": "10:00", "u": 6 },
+    { "id": "evt_x@morgen", "title": "Kein Datum hinter dem @", "start": "2026-11-22", "u": 7 },
+    { "id": "evt_walk", "title": "Gassirunde", "start": "2026-11-02", "repeat": "weekly", "repeatUntil": "2026-11-15", "u": 8 },
+    { "id": "evt_walk2", "title": "Gassirunde am Fluss", "start": "2026-11-17", "repeat": "weekly", "repeatUntil": "2026-12-01", "u": 9 }
+  ],
+  "abgesagt": ["evt_hs@2026-11-19", "evt_hs@2026-11-20"],
+  "ausnahmen": { "evt_hs@2026-11-19": ["evt_hs", "2026-11-19"], "evt_hs@2026-11-26": ["evt_hs", "2026-11-26"], "evt_hs@2026-11-20": ["evt_hs", "2026-11-20"], "evt_weg@2026-11-20": ["evt_weg", "2026-11-20"] },
+  "vorkommen": [
+    { "id": "evt_walk#0", "eventID": "evt_walk", "title": "Gassirunde", "start": "2026-11-02", "end": "2026-11-02", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_hs#0", "eventID": "evt_hs", "title": "Hundeschule", "start": "2026-11-05", "end": "2026-11-05", "time": "18:00", "endTime": "19:00", "original": "" },
+    { "id": "evt_walk#1", "eventID": "evt_walk", "title": "Gassirunde", "start": "2026-11-09", "end": "2026-11-09", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_hs#1", "eventID": "evt_hs", "title": "Hundeschule", "start": "2026-11-12", "end": "2026-11-12", "time": "18:00", "endTime": "19:00", "original": "" },
+    { "id": "evt_walk2#0", "eventID": "evt_walk2", "title": "Gassirunde am Fluss", "start": "2026-11-17", "end": "2026-11-17", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_tierarzt", "eventID": "evt_tierarzt", "title": "Tierarzt", "start": "2026-11-21", "end": "2026-11-21", "time": "10:00", "endTime": "", "original": "" },
+    { "id": "evt_x@morgen", "eventID": "evt_x@morgen", "title": "Kein Datum hinter dem @", "start": "2026-11-22", "end": "2026-11-22", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_walk2#1", "eventID": "evt_walk2", "title": "Gassirunde am Fluss", "start": "2026-11-24", "end": "2026-11-24", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_hs@2026-11-26", "eventID": "evt_hs", "title": "Hundeschule (Halle)", "start": "2026-11-27", "end": "2026-11-27", "time": "17:00", "endTime": "18:00", "original": "2026-11-26" },
+    { "id": "evt_walk2#2", "eventID": "evt_walk2", "title": "Gassirunde am Fluss", "start": "2026-12-01", "end": "2026-12-01", "time": "", "endTime": "", "original": "" },
+    { "id": "evt_hs#4", "eventID": "evt_hs", "title": "Hundeschule", "start": "2026-12-03", "end": "2026-12-03", "time": "18:00", "endTime": "19:00", "original": "" },
+    { "id": "evt_hs#5", "eventID": "evt_hs", "title": "Hundeschule", "start": "2026-12-10", "end": "2026-12-10", "time": "18:00", "endTime": "19:00", "original": "" }
+  ]
+}

@@ -5,7 +5,7 @@ struct NextUp: View {
     let entry: CalendarEntry
     /// Die Restzeit ist das Wichtigste auf der ganzen Seite, die Größe richtet sich nach dem Gerät.
     var size: CGFloat = 44
-    /// Platz rechts neben der Restzeit für Knöpfe; alles darunter hat die volle Breite.
+    /// Platz rechts neben der Restzeit für Buttons; alles darunter hat die volle Breite.
     var reservedTrailing: CGFloat = 0
 
     var body: some View {
@@ -14,24 +14,36 @@ struct NextUp: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(line)
                     .font(.display(size, weight: .bold))
-                    .foregroundStyle(Palette.accent)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(Palette.accentText)
+                    .lineLimit(2).minimumScaleFactor(0.7)
                     .contentTransition(.numericText(countsDown: true))
                     .padding(.trailing, reservedTrailing)
-                Text(entry.title)
-                    .font(.display(size * 0.56, weight: .medium, relativeTo: .title3))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text(TimeLeash.dateLine(entry))
+                HStack(alignment: .center, spacing: 8) {
+                    if let symbol = entry.symbol {
+                        LineIcon(symbol, size: size * 0.5)
+                            .foregroundStyle(Palette.accent)
+                            .accessibilityHidden(true)
+                    }
+                    Text(entry.title)
+                        .font(.display(size * 0.56, weight: .medium, relativeTo: .title3))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
+                Text(dateLine)
                     .font(.subheadline)
                     .foregroundStyle(Palette.ink2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .animation(.snappy, value: line)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(line), \(entry.plainTitle), \(TimeLeash.dateLine(entry))")
+            .accessibilityLabel("\(line), \(entry.plainTitle), \(dateLine)")
         }
+    }
+
+    /// Mit mehreren Hunden steht der Hund vor dem Datum: „Stella · Mi 12.11., 10:00 Uhr“.
+    private var dateLine: String {
+        entry.dogName.isEmpty ? TimeLeash.dateLine(entry) : "\(entry.dogName) · \(TimeLeash.dateLine(entry))"
     }
 
     /// „Noch 2 Tage“ am Stück, damit jede Sprache Zahl und Wort so stellen und beugen kann, wie sie es braucht.

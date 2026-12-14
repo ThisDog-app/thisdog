@@ -33,6 +33,10 @@ class TagebuchTest {
         val text = HealthNote.vetSummary(b.notes, "Stella", Day.parse("2026-11-09")!!)
         assertTrue(text.contains("Stella"))
         assertTrue(text, text.contains("01.11.2026 08:15 – Erbrochen: nach dem Frühstück"))
+        // Datum im Zahlenformat der Systemsprache: In der App kommt das Muster aus der Vorlage „ddMMyyyy“ (ICU), wie auf
+        // iOS; für Englisch (USA) ist es „MM/dd/yyyy“ (L48).
+        val us = HealthNote.vetSummary(b.notes, "Stella", Day.parse("2026-11-09")!!, "MM/dd/yyyy", java.util.Locale.US)
+        assertTrue(us, us.contains("11/01/2026 08:15 – Erbrochen"))
     }
 
     @Test fun recordWithMissingFieldsDecodes() {

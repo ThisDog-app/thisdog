@@ -47,7 +47,7 @@ struct FoodScanner: View {
                 BarTextItem(title: String(localized: "Schließen"), cancel: true) { dismiss() }
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.accentText)
         .onChange(of: pickedPhoto) { _, item in
             guard let item else { return }
             pickedPhoto = nil
@@ -107,10 +107,9 @@ struct FoodScanner: View {
         case .scanning, .working:
             HStack(spacing: 12) {
                 PhotosPicker(selection: $pickedPhoto, matching: .images, preferredItemEncoding: .compatible) {
-                    Label("Aus Fotos", icon: "foto").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                    Label("Aus Fotos", icon: "foto")
                 }
-                .buttonStyle(.bordered)
-                .tint(Palette.ink)
+                .buttonStyle(.quiet)
                 if canScan {
                     Button {
                         Task {
@@ -118,15 +117,11 @@ struct FoodScanner: View {
                             await recognize(img)
                         }
                     } label: {
-                        Label("Foto prüfen", icon: "kamera").font(.headline).foregroundStyle(Palette.paper)
-                            .frame(maxWidth: .infinity, minHeight: 34)
+                        Label("Foto prüfen", icon: "kamera")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Palette.ink)
+                    .buttonStyle(.confirm)
                 }
             }
-            .controlSize(.large)
-            .buttonBorderShape(.capsule)
             .disabled(stage != .scanning)
             .padding(.horizontal, 20).padding(.vertical, 12)
         case .product, .failed:
@@ -134,12 +129,9 @@ struct FoodScanner: View {
                 stage = .scanning
                 camera.resume()
             } label: {
-                Text("Nochmal scannen").font(.headline).foregroundStyle(Palette.paper).frame(maxWidth: .infinity, minHeight: 34)
+                Text("Noch einmal scannen")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Palette.ink)
-            .controlSize(.large)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.confirm)
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
     }
@@ -189,9 +181,9 @@ private struct ProductAnswer: View {
             }
 
             HStack(alignment: .center, spacing: 14) {
-                LineIcon(Palette.verdictSymbol(verdict), size: 30).foregroundStyle(.white)
+                LineIcon(Palette.verdictSymbol(verdict), size: 30).foregroundStyle(Palette.onVerdict(verdict))
                     .frame(width: 48, height: 48).background(color, in: Circle())
-                Text(headline(hits)).font(.display(22, weight: .bold, width: 85)).foregroundStyle(color)
+                Text(headline(hits)).font(.display(22, weight: .bold, width: 85)).foregroundStyle(Palette.verdictText(verdict))
                     .fixedSize(horizontal: false, vertical: true)
             }
 

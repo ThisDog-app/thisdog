@@ -63,11 +63,14 @@ object NextUp {
     fun pick(entries: List<CalendarEntry>, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): CalendarEntry? =
         upcoming(entries, 1, now).firstOrNull()
 
-    /** Die nächsten Termine, frühester zuerst. */
-    fun upcoming(entries: List<CalendarEntry>, limit: Int, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): List<CalendarEntry> {
+    /**
+     * Die nächsten Termine, frühester zuerst. `allDayToday`: auch ganztägige Termine von heute (für „Was sonst ansteht“ –
+     * sonst fehlte genau die Erinnerung des Tages, etwa „Zeckenschutz“).
+     */
+    fun upcoming(entries: List<CalendarEntry>, limit: Int, now: java.time.LocalDateTime = java.time.LocalDateTime.now(), allDayToday: Boolean = false): List<CalendarEntry> {
         val today = Day(now.toLocalDate())
         return entries.filter { (it.kind == EntryKind.PERSONAL || it.kind == EntryKind.HEALTH) && !it.isPeriod }
-            .filter { e -> if (e.start > today) true else e.start == today && clock(e.time)?.let { (h, m) -> now.toLocalDate().atTime(h, m) > now } == true }
+            .filter { e -> if (e.start > today) true else e.start == today && (clock(e.time)?.let { (h, m) -> now.toLocalDate().atTime(h, m) > now } ?: allDayToday) }
             .sortedWith(compareBy({ it.start }, { it.time })).take(limit)
     }
 
@@ -84,6 +87,7 @@ object NextUp {
         }
         val n = today.daysUntil(e.start)
         return when {
+            n <= 0 -> L.t("Heute")
             n == 1 -> L.t("Noch 1 Tag")
             n < 14 -> L.t("Noch %1\$d Tage", n)
             n < 63 -> if (n / 7 == 1) L.t("Noch 1 Woche") else L.t("Noch %1\$d Wochen", n / 7)

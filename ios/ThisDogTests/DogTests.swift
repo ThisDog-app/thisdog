@@ -199,7 +199,7 @@ struct EmergencyTests {
         p.name = "Stella"
         #expect(DogScreen.funFact(for: p, on: today) == nil)
         p.birthdate = today.adding(years: -2).iso
-        #expect(DogScreen.funFact(for: p, on: today) == "Heute ist Geburtstag! Alles Gute, Stella!")
+        #expect(DogScreen.funFact(for: p, on: today) == "Heute ist Geburtstag. Alles Gute, Stella.")
         p.birthdate = today.adding(days: 1).adding(years: -2).iso
         #expect(DogScreen.funFact(for: p, on: today) == "Morgen ist Geburtstag. Schon was besorgt?")
         p.birthdate = today.adding(days: 30).adding(years: -2).iso
@@ -248,6 +248,14 @@ struct DuoDetectionTests {
         let text = HealthDiarySection.vetSummary(other.notes, dog: "Stella", today: Day(iso: "2026-11-09")!)
         #expect(text.contains("Stella"))
         #expect(text.contains("Erbrochen: nach dem Frühstück"))
+        // Datum im Zahlenformat der Systemsprache, aus der Vorlage „ddMMyyyy“ wie auf Android (L48).
+        func vet(_ id: String) -> String {
+            let locale = Locale(identifier: id)
+            return HealthDiarySection.vetSummary(other.notes, dog: "Stella", today: Day(iso: "2026-11-09")!,
+                                                 pattern: DateFormatter.dateFormat(fromTemplate: "ddMMyyyy", options: 0, locale: locale)!, locale: locale)
+        }
+        #expect(vet("de_DE").contains("01.11.2026 08:15 – Erbrochen: nach dem Frühstück"))
+        #expect(vet("en_US").contains("11/01/2026 08:15 – Erbrochen"))
     }
 
     @Test func oldRecordWithoutFieldsDecodes() throws {

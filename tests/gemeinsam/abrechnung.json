@@ -1,0 +1,57 @@
+{
+  "beschreibung": "Gemeinsame Beispiele für die CSV-Abrechnung. iOS (DailyTests.swift) und Android (AlltagTest.kt) formatieren dieselben Zeilen und müssen genau diesen Text liefern. art: walk = Runde, feed = Füttern, med = Medikament, day = Betreuungstag. Erwartet: Zeilen, verbunden mit \\n, dahinter noch ein \\n.",
+  "faelle": [
+    {
+      "name": "ein Hund, alle Arten, ungeordnet, Strichpunkt im Namen, Runde ohne Strecke",
+      "hunde": [
+        { "hund": "Luna; die Kleine", "zeilen": [
+          { "tag": "2026-11-04", "art": "day", "minuten": 0, "meter": 0, "betrag": 5.0 },
+          { "tag": "2026-11-03", "art": "med", "minuten": 0, "meter": 0, "betrag": 0 },
+          { "tag": "2026-11-03", "art": "walk", "minuten": 30, "meter": 1500, "betrag": 6.0 },
+          { "tag": "2026-11-03", "art": "day", "minuten": 0, "meter": 0, "betrag": 5.0 },
+          { "tag": "2026-11-03", "art": "feed", "minuten": 0, "meter": 0, "betrag": 0 },
+          { "tag": "2026-11-04", "art": "walk", "minuten": 45, "meter": 0, "betrag": 9.375 },
+          { "tag": "2026-11-03", "art": "walk", "minuten": 20, "meter": 1234, "betrag": 4.0 }
+        ] }
+      ],
+      "csv": [
+        "Datum;Hund;Art;Minuten;km;Betrag",
+        "03.11.2026;Luna, die Kleine;Runde;30;1,50;6,00",
+        "03.11.2026;Luna, die Kleine;Runde;20;1,23;4,00",
+        "03.11.2026;Luna, die Kleine;Füttern;;;0,00",
+        "03.11.2026;Luna, die Kleine;Medikament;;;0,00",
+        "03.11.2026;Luna, die Kleine;Betreuungstag;;;5,00",
+        "04.11.2026;Luna, die Kleine;Runde;45;0,00;9,38",
+        "04.11.2026;Luna, die Kleine;Betreuungstag;;;5,00",
+        "Summe;;;95;2,73;29,38"
+      ]
+    },
+    {
+      "name": "zwei Hunde, je ein Block, eine Summenzeile aus gerundeten Werten",
+      "hunde": [
+        { "hund": "Luna", "zeilen": [
+          { "tag": "2026-11-10", "art": "walk", "minuten": 60, "meter": 2675, "betrag": 20.0 }
+        ] },
+        { "hund": "Bello", "zeilen": [
+          { "tag": "2026-11-09", "art": "day", "minuten": 0, "meter": 0, "betrag": 7.5 },
+          { "tag": "2026-11-09", "art": "walk", "minuten": 10, "meter": 805, "betrag": 3.3333333333333335 }
+        ] }
+      ],
+      "csv": [
+        "Datum;Hund;Art;Minuten;km;Betrag",
+        "10.11.2026;Luna;Runde;60;2,68;20,00",
+        "09.11.2026;Bello;Runde;10;0,81;3,33",
+        "09.11.2026;Bello;Betreuungstag;;;7,50",
+        "Summe;;;70;3,49;30,83"
+      ]
+    },
+    {
+      "name": "nichts abzurechnen",
+      "hunde": [ { "hund": "Luna", "zeilen": [] } ],
+      "csv": [
+        "Datum;Hund;Art;Minuten;km;Betrag",
+        "Summe;;;0;0,00;0,00"
+      ]
+    }
+  ]
+}

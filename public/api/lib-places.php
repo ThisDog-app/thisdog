@@ -43,7 +43,7 @@ function distance_m(float $lat1, float $lon1, float $lat2, float $lon2): float
 }
 
 /**
- * Darf, was dieses Konto beiträgt, sofort für alle erscheinen? Erkunder und Konten mit E-Mail ja.
+ * Darf, was dieses Konto beiträgt, sofort für alle erscheinen? Erkunder:innen und Konten mit E-Mail ja.
  * Gerätekonten entstehen ohne jede Angabe – zehn pro Stunde und Anschluss –, ihre Fotos und Orte
  * sieht der Betreiber erst an.
  */
@@ -135,14 +135,17 @@ function place_votes(PDO $pdo, array $ids): array
 	if (!$ids) return [];
 	$in = implode(',', array_fill(0, count($ids), '?'));
 	$out = [];
-	$q = $pdo->prepare("SELECT place_id, key, SUM(value = 1) AS ja, SUM(value = 0) AS nein FROM place_votes WHERE place_id IN ($in) GROUP BY place_id, key");
+	// Gerätekonten entstehen ohne Anmeldung (zehn je Stunde und Anschluss). Ihre Stimmen zählen erst, wenn das Konto eine
+	// Woche alt ist – frisch angelegte Konten in Serie verschieben so keine Merkmale (SRV-38).
+	$counts = "account_id IN (SELECT id FROM accounts WHERE email IS NOT NULL OR created_at < " . (time() - 7 * 86400) . ")";
+	$q = $pdo->prepare("SELECT place_id, key, SUM(value = 1) AS ja, SUM(value = 0) AS nein FROM place_votes WHERE place_id IN ($in) AND $counts GROUP BY place_id, key");
 	$q->execute($ids);
 	foreach ($q as $r) $out[$r['place_id']]['votes'][$r['key']] = [(int) $r['ja'], (int) $r['nein']];
-	$q = $pdo->prepare("SELECT place_id, COUNT(DISTINCT account_id) AS n FROM (SELECT place_id, account_id FROM place_votes WHERE place_id IN ($in)
-		UNION SELECT place_id, account_id FROM place_sizes WHERE place_id IN ($in)) GROUP BY place_id");
+	$q = $pdo->prepare("SELECT place_id, COUNT(DISTINCT account_id) AS n FROM (SELECT place_id, account_id FROM place_votes WHERE place_id IN ($in) AND $counts
+		UNION SELECT place_id, account_id FROM place_sizes WHERE place_id IN ($in) AND $counts) GROUP BY place_id");
 	$q->execute([...$ids, ...$ids]);
 	foreach ($q as $r) $out[$r['place_id']]['voters'] = (int) $r['n'];
-	$q = $pdo->prepare("SELECT place_id, SUM(small) AS s, SUM(medium) AS m, SUM(large) AS l FROM place_sizes WHERE place_id IN ($in) GROUP BY place_id");
+	$q = $pdo->prepare("SELECT place_id, SUM(small) AS s, SUM(medium) AS m, SUM(large) AS l FROM place_sizes WHERE place_id IN ($in) AND $counts GROUP BY place_id");
 	$q->execute($ids);
 	foreach ($q as $r) $out[$r['place_id']]['sizes'] = [(int) $r['s'], (int) $r['m'], (int) $r['l']];
 	foreach ($out as &$o) $o += ['votes' => (object) [], 'voters' => 0, 'sizes' => [0, 0, 0]];

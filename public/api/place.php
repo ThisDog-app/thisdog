@@ -9,12 +9,12 @@ declare(strict_types=1);
  *   POST ?action=add     {name, kind, lat, lon, votes: {Merkmal: 1}}                        → {place}
  *   POST ?action=report  {id, reason}                                                       → {ok}
  *   POST ?action=photo   multipart: id, label?, check?, foto (Datei)                        → {photo: {id, status}}
- *   POST ?action=check   {id, answers: {Merkmal: 1|0, area?}, lat, lon, at}  (nur Erkunder)  → {check: {id, distance}}
+ *   POST ?action=check   {id, answers: {Merkmal: 1|0, area?}, lat, lon, at}  (nur Erkunder:innen)  → {check: {id, distance}}
  *   GET  ?action=mine                                                                       → {scout, checks: […]}
  *
  *   POST ?action=report_photo {photo, reason}                                              → {ok}
  *
- * Fotos und Orte von Erkundern und Konten mit E-Mail erscheinen sofort, die von Gerätekonten erst nach dem
+ * Fotos und Orte von Erkunder:innen und Konten mit E-Mail erscheinen sofort, die von Gerätekonten erst nach dem
  * Ansehen (admin-orte.php). Ein gemeldetes Foto ist verborgen, bis der Betreiber entscheidet.
  *
  * Merkmale: off_leash, fenced, water, clean, grass, shade, bench, bags (Kotbeutelspender),
@@ -111,7 +111,7 @@ try {
 
 	switch ($action) {
 		case 'vote':
-			$id = (string) ($body['id'] ?? '');
+			$id = str_in($body, 'id');
 			if (!valid_place_id($id)) respond(['error' => 'unknown_place'], 404);
 			if (!rate_ok('place-vote:' . $me, 200)) respond(['error' => 'rate_limited'], 429);
 			$pdo->beginTransaction();
@@ -126,8 +126,8 @@ try {
 			respond(place_summary($pdo, $id, $me));
 
 		case 'add':
-			$name = trim((string) ($body['name'] ?? ''));
-			$kind = (string) ($body['kind'] ?? '');
+			$name = trim(str_in($body, 'name'));
+			$kind = str_in($body, 'kind');
 			$lat = (float) ($body['lat'] ?? 0); $lon = (float) ($body['lon'] ?? 0);
 			if ($name === '' || mb_strlen($name) > 60 || !in_array($kind, array_column(KINDS, 'key'), true)
 				|| abs($lat) > 90 || abs($lon) > 180 || ($lat == 0 && $lon == 0)) {
@@ -152,6 +152,13 @@ try {
 			if (!rate_ok('place-photo:' . $me, 30, 86400)) respond(['error' => 'rate_limited'], 429);
 			$f = $_FILES['foto'] ?? null;
 			if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || $f['size'] > 15 * 1024 * 1024) respond(['error' => 'invalid'], 422);
+			// Fotos, die noch niemand angesehen hat (von Gerätekonten und neuen Konten), füllen sonst unbegrenzt die Platte:
+			// höchstens 20 offene je Konto und 300 neue offene am Tag über alle (SRV-24). Ungesehene verfallen nach 90 Tagen.
+			if (!trusted_contributor($pdo, $me)) {
+				$open = $pdo->prepare("SELECT COUNT(*) FROM place_photos WHERE account_id = ? AND status = 'pending'");
+				$open->execute([$me]);
+				if ((int) $open->fetchColumn() >= 20 || !rate_ok('fotos_offen_alle', 300, 86400, false)) respond(['error' => 'rate_limited'], 429);
+			}
 			$stored = store_photo($f['tmp_name']);
 			if ($stored === null) respond(['error' => 'invalid'], 422);
 			$check = (int) ($_POST['check'] ?? 0) ?: null;
@@ -167,7 +174,7 @@ try {
 
 		case 'check':
 			if (!is_scout($pdo, $me)) respond(['error' => 'forbidden'], 403);
-			$id = (string) ($body['id'] ?? '');
+			$id = str_in($body, 'id');
 			if (!valid_place_id($id)) respond(['error' => 'unknown_place'], 404);
 			$answers = [];
 			foreach (VOTE_KEYS as $k) {
@@ -193,7 +200,7 @@ try {
 
 		case 'report_photo':
 			$pid = (int) ($body['photo'] ?? 0);
-			$reason = (string) ($body['reason'] ?? '');
+			$reason = str_in($body, 'reason');
 			if (!in_array($reason, ['person', 'unpassend', 'falscher_ort', 'anderes'], true)) respond(['error' => 'invalid'], 422);
 			if (!rate_ok('photo-report:' . $me, 20)) respond(['error' => 'rate_limited'], 429);
 			// Eine Meldung von einem Konto mit E-Mail verbirgt das Foto sofort (etwa: eine Person ist zu sehen).
@@ -207,8 +214,8 @@ try {
 			respond(['ok' => true]);
 
 		case 'report':
-			$id = (string) ($body['id'] ?? '');
-			$reason = (string) ($body['reason'] ?? '');
+			$id = str_in($body, 'id');
+			$reason = str_in($body, 'reason');
 			if (!valid_place_id($id) || !in_array($reason, REASONS, true)) respond(['error' => 'invalid'], 422);
 			if (!rate_ok('place-report:' . $me, 20)) respond(['error' => 'rate_limited'], 429);
 			$pdo->prepare('INSERT INTO place_reports (place_id, account_id, reason, created_at) VALUES (?, ?, ?, ?)')

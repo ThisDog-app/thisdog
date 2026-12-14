@@ -40,7 +40,7 @@ check "vorher: nicht verschlüsselt" "$(api "$A" "pack.php?action=list" | j 'jso
 check "Das erste Gerät darf den Schlüssel anlegen" "$(api "$A" "pack.php?action=seal" "{\"pack\":$PACK_A}" | j 'json_encode($d["granted"])')" "true"
 check "Solange nichts Verschlüsseltes liegt, darf es neu anlegen (Absturz nach dem Fragen)" "$(api "$A" "pack.php?action=seal" "{\"pack\":$PACK_A}" | j 'json_encode($d["granted"])')" "true"
 check "Klartext wird abgelehnt" "$(api "$A" "sync.php?action=push&pack=$PACK_A" '{"records":[{"kind":"event","id":"evt_neu","updatedAt":2000,"payload":{"title":"Geheim"}}]}' | j '$d["stored"]')" "0"
-R=$(api "$A" "sync.php?action=push&pack=$PACK_A" "{\"records\":[{\"kind\":\"event\",\"id\":\"evt_alt\",\"updatedAt\":3000,\"payload\":{\"e\":\"$E1\"}}]}")
+R=$(api "$A" "sync.php?action=push&pack=$PACK_A" '{"records":[{"kind":"event","id":"evt_alt","updatedAt":3000,"payload":{"e":"'"$E1"'"}}]}')
 check "Verschlüsseltes wird angenommen" "$(echo "$R" | j '$d["stored"]')" "1"
 check "Übrig gebliebener Klartext ist vom Server verschwunden" "$(db pack_records 'payload NOT LIKE ?' '{"e":%')" "0"
 check "Die Revision zählt weiter (ein zweites Gerät verpasst nichts)" "$(db pack_records 'rev <= 2')" "0"
@@ -48,7 +48,7 @@ check "In der Datenbank steht der Titel nirgends" "$(db pack_records 'payload LI
 check "Jetzt: verschlüsselt" "$(api "$A" "pack.php?action=list" | j 'json_encode($d["packs"][0]["sealed"])')" "true"
 check "Ein zweites Gerät darf keinen eigenen Schlüssel mehr anlegen" "$(api "$A" "pack.php?action=seal" "{\"pack\":$PACK_A}" | j 'json_encode($d["granted"])')" "false"
 check "Der Geheimtext kommt unverändert zurück" "$(api "$A" "sync.php?action=pull&since=0&pack=$PACK_A" | j '$d["records"][0]["payload"]["e"]')" "$E1"
-check "Getarnter Klartext neben „e“ wird abgelehnt" "$(api "$A" "sync.php?action=push&pack=$PACK_A" "{\"records\":[{\"kind\":\"event\",\"id\":\"evt_x\",\"updatedAt\":4000,\"payload\":{\"e\":\"$E1\",\"title\":\"Geheim\"}}]}" | j '$d["stored"]')" "0"
+check "Getarnter Klartext neben „e“ wird abgelehnt" "$(api "$A" "sync.php?action=push&pack=$PACK_A" '{"records":[{"kind":"event","id":"evt_x","updatedAt":4000,"payload":{"e":"'"$E1"'","title":"Geheim"}}]}' | j '$d["stored"]')" "0"
 check "Löschen (Grabstein) geht weiter" "$(api "$A" "sync.php?action=push&pack=$PACK_A" '{"records":[{"kind":"event","id":"evt_alt","updatedAt":5000,"payload":null}]}' | j '$d["stored"]')" "1"
 
 echo "2. Hundefreunde"
@@ -56,7 +56,7 @@ PACK_C=$(api "$C" "pack.php?action=list" | j '$d["packs"][0]["id"]')
 INV=$(api "$A" "friends.php?action=invite" "{\"pack\":$PACK_A}")
 URL=$(echo "$INV" | j '$d["url"]'); ID=$(echo "$INV" | j '$d["invite"]'); SECRET=${URL##*/freund/}
 case "$URL" in https://thisdog.app/freund/*) ok "Einladungslink $URL";; *) nein "Einladungslink: $URL";; esac
-check "Die eigene Einladung annehmen geht nicht" "$(api "$A" "friends.php?action=accept" "{\"pack\":$PACK_A,\"invite\":\"$SECRET\"}" | j '$d["error"]')" "own_pack"
+check "Die eigene Einladung annehmen geht nicht" "$(api "$A" "friends.php?action=accept" '{"pack":'"$PACK_A"',"invite":"'"$SECRET"'"}' | j '$d["error"]')" "own_pack"
 check "Cleo nimmt an, beide kennen dieselbe Einladungskennung" "$(api "$C" "friends.php?action=accept" "{\"invite\":\"$SECRET\"}" | j '$d["friend"] . " " . $d["invite"]')" "$PACK_A $ID"
 check "Die Einladung gilt nur einmal" "$(api "$B" "friends.php?action=accept" "{\"invite\":\"$SECRET\"}" | j '$d["error"]')" "invite_used"
 check "Anna sieht Cleo als Freundin" "$(api "$A" "friends.php?action=list&pack=$PACK_A" | j '$d["friends"][0]["pack"] . " " . $d["friends"][0]["invite"]')" "$PACK_C $ID"

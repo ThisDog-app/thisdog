@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Die Seite hinter einer Freundes-Einladung (thisdog.app/freund/<Geheimnis>).
+ * Die Seite hinter einer Freundes-Einladung: kurz thisdog.app/freund/#<Geheimnis>, früher thisdog.app/freund/<Geheimnis>#k=…
  *
  * Ist ThisDog installiert, öffnet iOS den Link in der App, und diese Seite
  * erscheint gar nicht. Sonst sagt sie, was zu tun ist. Sie verrät nichts über
@@ -12,6 +12,8 @@ declare(strict_types=1);
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
+// Tiefenverteidigung gegen eingeschleustes Skript: nur Eigenes, keine fremden Rahmen, Formulare nur hierher (SRV-31).
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 ?>
 <!doctype html>
 <html lang="de">
@@ -19,6 +21,23 @@ header('Referrer-Policy: no-referrer');
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<!-- Vorschau in Messengern: für alle Einladungen dasselbe Bild (website/src/og-einladung.html). Der Server kennt den
+     Hund nicht – das persönliche Bild mit dem eigenen Hund schickt die App beim Teilen selbst mit. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ThisDog">
+<meta property="og:locale" content="de_DE">
+<meta property="og:url" content="https://thisdog.app/freund/">
+<meta property="og:title" content="Unsere Hunde als Freunde? – ThisDog">
+<meta property="og:description" content="Befreundete Hunde sehen sich in ThisDog auf der Karte, solange beide Gassi gehen.">
+<meta property="og:image" content="https://thisdog.app/media/og-einladung-freund.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ThisDog: „Unsere Hunde als Freunde?“ Daneben das App-Symbol, ein gezeichneter Pudelkopf">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Unsere Hunde als Freunde? – ThisDog">
+<meta name="twitter:description" content="Befreundete Hunde sehen sich in ThisDog auf der Karte, solange beide Gassi gehen.">
+<meta name="twitter:image" content="https://thisdog.app/media/og-einladung-freund.jpg">
 <title>Hundefreunde · ThisDog</title>
 <style>
 	@font-face { font-family: Bri; src: url(/fonts/bricolage-grotesque-latin.woff2) format("woff2"); font-weight: 200 800; }
