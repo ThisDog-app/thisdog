@@ -3,6 +3,13 @@
   "releases": [
     {
       "date": "2026-12-14",
+      "ios": 27,
+      "items": [
+        "Eine Runde auf der Watch lässt sich jetzt verlässlich am iPhone pausieren, abschließen oder abbrechen, auch wenn die Watch-App gerade im Hintergrund ist. Es kann bis zu einer halben Minute dauern, bis die Watch nachzieht."
+      ]
+    },
+    {
+      "date": "2026-12-14",
       "ios": 26,
       "items": [
         "Eine Runde lässt sich jetzt auf jedem Gerät steuern: Läuft sie auf der Watch, zeigt das iPhone Zeit und Strecke und kann pausieren, abschließen oder abbrechen.",

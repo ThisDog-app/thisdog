@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 import WatchConnectivity
 
@@ -21,6 +22,10 @@ final class WatchBridge: NSObject {
     private var thumbs: [String: Data] = [:]
     /// Der letzte Stand einer Runde auf der Watch – fürs Nachholen der Live-Aktivität im Vordergrund.
     private var lastWatch: Data?
+    /// Ein Befehl vom iPhone, den die Watch noch nicht umgesetzt hat. Direkt erreicht das iPhone die Watch nur, wenn
+    /// ihre App vorn ist; die Watch meldet sich aber während der Runde regelmäßig, auch im Hintergrund – der Befehl geht
+    /// dann mit der Antwort zurück. Liegt hinter einer Sperre, weil die Antwort sofort und nicht auf dem Main Thread entsteht.
+    private nonisolated let pending = OSAllocatedUnfairLock<PendingCommand?>(initialState: nil)
 
     func connect(dogs: Dogs, account: Account, recorder: WalkRecorder, heat: HeatService) {
         guard WCSession.isSupported() else { return }
@@ -272,9 +277,11 @@ final class WatchBridge: NSObject {
         } else {
             session.transferUserInfo(message)
         }
-        // Gleicher Zeitstempel: Jeder neue Stand der Watch ersetzt den erwarteten.
+        // Gleicher Zeitstempel: Jeder neue Stand der Watch ersetzt den erwarteten – solange der Befehl offen ist, zeigt
+        // das iPhone aber weiter den erwarteten Stand (`applyWatch`).
         status.expect(c)
         if let data = try? JSONEncoder().encode(status) { applyWatch(data) }
+        pending.withLock { $0 = PendingCommand(command: c, walk: walk, at: at) }
     }
 
     private static func message(_ c: WatchLink.Command, walk: Double?, at: Double) -> [String: Any] {
@@ -293,11 +300,20 @@ final class WatchBridge: NSObject {
     }
 
     private func applyWatch(_ data: Data) {
-        guard let recorder, let status = try? JSONDecoder().decode(WatchLink.WatchStatus.self, from: data) else { return }
+        guard let recorder, let received = try? JSONDecoder().decode(WatchLink.WatchStatus.self, from: data) else { return }
         // Ein älterer Stand (Kontext nach Nachricht) darf einen neueren nicht überschreiben.
-        if let lastWatch, let last = try? JSONDecoder().decode(WatchLink.WatchStatus.self, from: lastWatch), last.sent > status.sent { return }
+        if let lastWatch, let last = try? JSONDecoder().decode(WatchLink.WatchStatus.self, from: lastWatch), last.sent > received.sent { return }
         lastWatch = data
         expiry?.cancel()
+        var status = received
+        // Ist ein Befehl von hier noch offen, gilt der Stand, den er ergeben wird.
+        if let p = pending.withLock({ p -> PendingCommand? in
+            if let c = p, !c.expired, !c.reflected(by: received) { return c }
+            p = nil
+            return nil
+        }) {
+            status.expect(p.command)
+        }
         let running = status.isRunning(at: Date())
         var state: WalkActivityAttributes.ContentState?
         if let meters = status.meters, let banked = status.banked {
@@ -320,6 +336,7 @@ final class WatchBridge: NSObject {
               let started = last.startedAt, abs(started.timeIntervalSince1970 * 1000 - w.start) < 1000 else { return }
         expiry?.cancel()
         self.lastWatch = nil
+        pending.withLock { $0 = nil }
         recorder?.watchWalk(running: false)
     }
 
@@ -363,6 +380,21 @@ extension WatchBridge: WCSessionDelegate {
         Task { @MainActor in self.perform(command, walk: walk) }
     }
 
+    /// Der Stand der Watch mit Bitte um Antwort: Darin geht ein offener Befehl zurück.
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        self.session(session, didReceiveMessage: message)
+        guard let data = message[WatchLink.watchStatusKey] as? Data, let status = try? JSONDecoder().decode(WatchLink.WatchStatus.self, from: data) else {
+            replyHandler([:])
+            return
+        }
+        let open = pending.withLock { p -> PendingCommand? in
+            if let c = p, !c.expired, !c.reflected(by: status) { return c }
+            p = nil
+            return nil
+        }
+        replyHandler(open?.message ?? [:])
+    }
+
     /// Fertige Runden kommen über die Warteschlange des Systems: Sie erreichen das iPhone auch dann, wenn es
     /// beim Beenden nicht in der Nähe war.
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
@@ -385,6 +417,33 @@ extension WatchBridge: WCSessionDelegate {
         Task { @MainActor in
             self.receive(data)
             self.finishedOnWatch(data)
+        }
+    }
+}
+
+/// Ein Befehl vom iPhone für die Runde auf der Watch, bis die Watch ihn umgesetzt hat.
+struct PendingCommand: Sendable {
+    let command: WatchLink.Command
+    /// Beginn der gemeinten Runde und wann der Befehl gegeben wurde (Sekunden seit 1970).
+    let walk: Double?
+    let at: Double
+
+    /// Nach zehn Minuten gibt das iPhone auf; dann gilt wieder, was die Watch sagt.
+    var expired: Bool { Date().timeIntervalSince1970 - at > 600 }
+
+    var message: [String: Any] {
+        var m: [String: Any] = [WatchLink.commandKey: command.rawValue, WatchLink.commandAtKey: at]
+        if let walk { m[WatchLink.commandWalkKey] = walk }
+        return m
+    }
+
+    /// Zeigt der Stand der Watch, dass der Befehl angekommen ist? (Eine andere Runde zählt auch: Die gemeinte ist vorbei.)
+    func reflected(by s: WatchLink.WatchStatus) -> Bool {
+        if let walk, let started = s.startedAt, abs(started.timeIntervalSince1970 - walk) > 1 { return true }
+        switch command {
+        case .pause: return s.phase == .paused
+        case .resume: return s.phase == .recording
+        case .finish, .discard: return s.phase == .idle
         }
     }
 }

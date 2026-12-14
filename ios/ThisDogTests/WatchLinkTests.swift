@@ -35,6 +35,20 @@ struct WatchLinkTests {
         #expect(WatchLink.Command.discard.applies(walk: start, sentAt: now.addingTimeInterval(-900), queued: true, running: start, now: now))
     }
 
+    @Test func offenerBefehlBisDieWatchIhnUmsetzt() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let p = PendingCommand(command: .finish, walk: start.timeIntervalSince1970, at: Date().timeIntervalSince1970)
+        var s = WatchLink.WatchStatus(phase: .recording, sent: Date(), meters: 900, banked: 60, runningSince: start, startedAt: start)
+        #expect(!p.reflected(by: s))
+        #expect(p.message[WatchLink.commandKey] as? String == "finish")
+        s.phase = .idle
+        #expect(p.reflected(by: s))
+        // Läuft schon die nächste Runde, ist die gemeinte vorbei.
+        let next = WatchLink.WatchStatus(phase: .recording, sent: Date(), startedAt: start.addingTimeInterval(3600))
+        #expect(p.reflected(by: next))
+        #expect(PendingCommand(command: .pause, walk: nil, at: Date().timeIntervalSince1970 - 700).expired)
+    }
+
     @Test func checkInVonDerWatchWieVomIPhone() {
         let p = Place(name: "Hundezone Augarten", kind: "dog_park", label: "Hundezone", rank: 0, lat: 48.2265, lon: 16.3755, serverID: "way/7")
         let at = Date(timeIntervalSince1970: 1_800_000_000)

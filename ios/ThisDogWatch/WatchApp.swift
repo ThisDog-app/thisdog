@@ -55,6 +55,8 @@ final class WatchModel: NSObject {
     /// Läuft der Stand vom iPhone ab, gibt die Watch den Start wieder frei.
     @ObservationIgnored private var phoneExpiry: Task<Void, Never>?
     @ObservationIgnored private var noteExpiry: Task<Void, Never>?
+    /// Meldet sich während einer Runde alle halbe Minute beim iPhone, auch in der Pause – so kommen Befehle von dort an.
+    @ObservationIgnored private var heartbeat: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -66,6 +68,13 @@ final class WatchModel: NSObject {
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
+        }
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                if self.phase != .idle { self.report() }
+            }
         }
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
@@ -227,7 +236,11 @@ final class WatchModel: NSObject {
         reportedAt = Date()
         try? WCSession.default.updateApplicationContext([WatchLink.watchStatusKey: data])
         if WCSession.default.isReachable {
-            WCSession.default.sendMessage([WatchLink.watchStatusKey: data], replyHandler: nil, errorHandler: nil)
+            // Mit Bitte um Antwort: Hat jemand die Runde am iPhone pausiert oder beendet, kommt der Befehl so an – auch
+            // wenn die App hier im Hintergrund läuft und das iPhone sie selbst nicht erreicht.
+            WCSession.default.sendMessage([WatchLink.watchStatusKey: data], replyHandler: { @Sendable [weak self] reply in
+                self?.command(reply, queued: true)
+            }, errorHandler: nil)
         }
     }
 
