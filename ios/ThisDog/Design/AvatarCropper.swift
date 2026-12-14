@@ -73,7 +73,7 @@ struct AvatarCropper: View {
             .background(Color.black.ignoresSafeArea())
             .glassBar(title) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { dismiss() }
-                BarTextItem(title: String(localized: "Übernehmen")) {
+                BarTextItem(title: String(localized: "Übernehmen"), icon: "haken") {
                     done(AvatarCropMath(image: image.size, frame: frameSide).crop(zoom: zoom, offset: offset))
                     dismiss()
                 }

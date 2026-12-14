@@ -180,7 +180,7 @@ struct HealthNoteEditor: View {
             .background(Palette.paper)
             .glassBar(isNew ? String(localized: "Neuer Eintrag") : String(localized: "Eintrag")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave, icon: "haken") { save() }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { store.deleteNote(id: note.id); dismiss() }

@@ -30,6 +30,17 @@ struct CheckIn: SyncedItem, Hashable {
         lon = p.lon
         at = date.timeIntervalSince1970 * 1000
     }
+
+    /// Von der Watch angetippt.
+    init(_ r: WatchLink.CheckInRequest) {
+        id = "chk_" + UUID().uuidString.prefix(12).lowercased()
+        place = r.key
+        name = r.name
+        type = r.type
+        lat = r.lat
+        lon = r.lon
+        at = r.at.timeIntervalSince1970 * 1000
+    }
 }
 
 /// Wann man einchecken kann und was daraus folgt.
@@ -73,16 +84,20 @@ extension CheckIns {
     /// Eincheckt: Datensatz im Rudel, Paket an die Hundefreunde, kurze Meldung mit Besuch oder neuem Abzeichen.
     @MainActor
     static func perform(_ p: Place, store: DogStore, account: Account) {
+        perform(CheckIn(place: p), store: store, account: account)
+    }
+
+    @MainActor
+    static func perform(_ c: CheckIn, store: DogStore, account: Account) {
         let before = Revier(store.checkIns)
-        let c = CheckIn(place: p)
         store.save(c)
         account.friends.checkedIn(c)
         let after = Revier(store.checkIns)
-        let n = visits(to: p, in: store.checkIns).count
+        let n = store.checkIns.filter { $0.place == c.place }.count
         let dog = store.profile.name.isEmpty ? String(localized: "Dein Hund") : store.profile.name
         let fresh = after.badges.first { !before.badges.contains($0) }
         account.notice = Notice(title: n == 1 ? String(localized: "Erster Besuch") : String(localized: "\(n). Besuch"),
-                                body: fresh.map { String(localized: "Neues Abzeichen: \($0.title)") } ?? String(localized: "\(dog) in \(p.name)"),
+                                body: fresh.map { String(localized: "Neues Abzeichen: \($0.title)") } ?? String(localized: "\(dog) in \(c.name)"),
                                 fromPack: false, symbol: fresh?.symbol ?? "pin")
     }
 

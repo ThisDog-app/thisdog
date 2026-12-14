@@ -56,7 +56,7 @@ struct ReportEditor: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Bericht")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if canSend { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Schicken"), disabled: !canSend || preparing) { send() }
+                BarTextItem(title: String(localized: "Schicken"), disabled: !canSend || preparing, icon: "senden") { send() }
             }
             .fullScreenCover(isPresented: $takesPhoto) {
                 CameraPicker { use($0) }.ignoresSafeArea()
@@ -103,23 +103,34 @@ struct ImageViewer: View {
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
     @State private var confirmsDelete = false
+    /// Nach unten (oder oben) ziehen, solange nicht vergrößert: Das Bild folgt, der Hintergrund wird heller, weit genug
+    /// gezogen schließt es – wie in Fotos.
+    @State private var pull: CGFloat = 0
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black.opacity(1 - min(0.6, abs(pull) / 500)).ignoresSafeArea()
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
-                    .scaleEffect(scale)
+                    .scaleEffect(scale * (1 - min(0.15, abs(pull) / 2000)))
                     .offset(offset)
+                    .offset(y: pull)
                     .gesture(MagnifyGesture()
                         .onChanged { scale = min(6, max(1, lastScale * $0.magnification)) }
                         .onEnded { _ in lastScale = scale; if scale == 1 { offset = .zero; lastOffset = .zero } })
                     .simultaneousGesture(DragGesture()
                         .onChanged { v in
-                            guard scale > 1 else { return }
+                            guard scale > 1 else { pull = v.translation.height; return }
                             offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height)
                         }
-                        .onEnded { _ in lastOffset = offset })
+                        .onEnded { v in
+                            guard scale > 1 else {
+                                if abs(v.translation.height) > 120 || abs(v.predictedEndTranslation.height) > 400 { dismiss() }
+                                else { withAnimation(.spring(duration: 0.3, bounce: 0.2)) { pull = 0 } }
+                                return
+                            }
+                            lastOffset = offset
+                        })
                     .onTapGesture(count: 2) {
                         withAnimation(.snappy) {
                             if scale > 1 { scale = 1; offset = .zero } else { scale = 2.5 }
@@ -129,6 +140,8 @@ struct ImageViewer: View {
                     .accessibilityLabel(title)
             }
         }
+        // Beim Ziehen scheint durch, wovon das Bild kam.
+        .presentationBackground(.clear)
         .overlay(alignment: .top) {
             HStack(spacing: 10) {
                 Button { dismiss() } label: {

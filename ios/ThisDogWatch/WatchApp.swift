@@ -19,6 +19,7 @@ enum Mandarine {
 }
 
 /// Nimmt die Runde auf der Watch auf (eigenes GPS, auch ohne iPhone) und kennt den Stand einer Runde vom iPhone.
+/// Beide Runden lassen sich auf beiden Geräten steuern.
 @MainActor
 @Observable
 final class WatchModel: NSObject {
@@ -32,6 +33,15 @@ final class WatchModel: NSObject {
     private(set) var digest = DigestShelf.load()
     /// Ein Befehl für die Runde auf dem iPhone kam nicht direkt an und wartet in der Warteschlange.
     private(set) var queuedNote: String?
+    /// Wo die Watch gerade ist (während einer Runde hier), fürs Einchecken.
+    private(set) var here: CLLocation?
+    /// Hier eingecheckt, solange das iPhone es noch nicht bestätigt hat (Kennung des Ortes: Zeitpunkt).
+    private(set) var checkedIn: [String: Date] = [:]
+    /// Die letzten Berichte und Runden aus „Neues“ vom iPhone; bleiben gespeichert.
+    private(set) var feed: [WatchLink.Post] = WatchModel.loadFeed()
+    /// Reaktionen und Kommentare von hier, die das iPhone noch nicht zurückgemeldet hat – sie bleiben sichtbar,
+    /// auch wenn inzwischen ein älterer Feed kommt.
+    @ObservationIgnored private var pendingPosts: [WatchLink.PostAction] = []
 
     private var banked: Double = 0
     private var runningSince: Date?
@@ -73,13 +83,26 @@ final class WatchModel: NSObject {
             d.weekWalks = 6
             d.recent = [.init(start: Date().addingTimeInterval(-7200), meters: 2300, seconds: 1820),
                         .init(start: Date().addingTimeInterval(-86400), meters: 3100, seconds: 2400)]
-            d.places = [.init(id: "a", name: "Hundezone Augarten", kind: "Hundezone", lat: 48.2265, lon: 16.3755),
-                        .init(id: "b", name: "Englische Wiese", kind: "Park", lat: 48.2235, lon: 16.3700)]
+            d.places = [.init(id: "a", name: "Hundezone Augarten", kind: "Hundezone", lat: 48.2265, lon: 16.3755, key: "way/1", type: "dog_park"),
+                        .init(id: "b", name: "Englische Wiese", kind: "Park", lat: 48.2235, lon: 16.3700, key: "way/2", type: "park")]
             d.dues = [.init(id: "due_x", title: "Milbemax", kind: "Entwurmung", due: Date().addingTimeInterval(3 * 86400), doneable: true)]
             d.air = 33
             d.airAt = Date()
             digest = d
         }
+        if args.contains("-beispiel") {
+            let photo = args.firstIndex(of: "-foto").flatMap { $0 + 1 < args.count ? try? Data(contentsOf: URL(fileURLWithPath: args[$0 + 1])) : nil }
+            feed = [
+                .init(id: "report/a", dog: "d", dogName: String(localized: "Stella"), by: "Anna", date: Date().addingTimeInterval(-1800),
+                      text: String(localized: "Hat im Park mit Balu getobt und danach brav gefressen. Jetzt schläft sie."), photo: photo,
+                      reactions: [.init(emoji: "❤️", count: 2), .init(emoji: "😍", count: 1)],
+                      replies: [.init(id: "r1", name: "Anna", text: String(localized: "Sie war so lieb heute!"), sticker: "", mine: false),
+                                .init(id: "r2", name: "Ben", text: "", sticker: "icon:herz", mine: false)], replyCount: 2),
+                .init(id: "walk/b", dog: "d", dogName: String(localized: "Stella"), by: String(localized: "Du"), date: Date().addingTimeInterval(-7200),
+                      text: "", meters: 2300, seconds: 1820, mine: "❤️"),
+            ]
+        }
+        if args.contains("-dort") { here = CLLocation(latitude: 48.2263, longitude: 16.3757) }
         if args.contains("-fertig") {
             finished = .init(id: "walk_probe", start: 0, end: 1, seconds: 1421, meters: 1840, path: "")
         }
@@ -97,7 +120,13 @@ final class WatchModel: NSObject {
 
     func start() {
         guard !followsPhone else { return }
-        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        #if DEBUG
+        // Aufnahmen im Simulator: Die Rückfrage nach dem Standort ließe sich dort nicht wegtippen.
+        let asks = !ProcessInfo.processInfo.arguments.contains("-dort")
+        #else
+        let asks = true
+        #endif
+        if asks, manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
         denied = manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
         guard !denied else { return }
         coordinates = []
@@ -265,6 +294,7 @@ final class WatchModel: NSObject {
     }
 
     fileprivate func take(_ loc: CLLocation) {
+        if loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 60 { here = loc }
         guard phase == .recording, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= Track.maxAccuracy else { return }
         if let last {
             guard let d = Track.step(from: last, to: loc) else { return }
@@ -296,6 +326,119 @@ final class WatchModel: NSObject {
         guard d != digest else { return }
         digest = d
         DigestShelf.save(d)
+        // Was das iPhone kennt, braucht die Watch nicht mehr selbst zu merken.
+        for p in d.places where p.checkedIn != nil { checkedIn[p.id] = nil }
+    }
+
+    // MARK: Neues
+
+    private static let feedFile = URL.applicationSupportDirectory.appending(path: "neues.json")
+
+    private static func loadFeed() -> [WatchLink.Post] {
+        (try? Data(contentsOf: feedFile)).flatMap { try? JSONDecoder().decode([WatchLink.Post].self, from: $0) } ?? []
+    }
+
+    fileprivate func apply(_ f: [WatchLink.Post]) {
+        // Was das iPhone schon kennt, ist nicht mehr offen; älter als zehn Minuten auch nicht.
+        pendingPosts.removeAll { a in Date().timeIntervalSince(a.at) > 600 || Self.reflected(a, in: f) }
+        var f = f
+        for a in pendingPosts { Self.apply(a, to: &f) }
+        guard f != feed else { return }
+        feed = f
+        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(f).write(to: Self.feedFile, options: .atomic)
+    }
+
+    private static func reflected(_ a: WatchLink.PostAction, in f: [WatchLink.Post]) -> Bool {
+        guard let p = f.first(where: { $0.id == a.post }) else { return false }
+        if let e = a.react { return (p.mine ?? "") == e }
+        return p.replies.contains { $0.mine && $0.text == (a.text ?? "") && $0.sticker == (a.sticker ?? "") }
+    }
+
+    /// Wie es nach der Aktion aussieht – bis das iPhone den echten Stand schickt.
+    private static func apply(_ a: WatchLink.PostAction, to f: inout [WatchLink.Post]) {
+        guard let i = f.firstIndex(where: { $0.id == a.post }) else { return }
+        if let e = a.react {
+            if let old = f[i].mine, let j = f[i].reactions.firstIndex(where: { $0.emoji == old }) {
+                f[i].reactions[j].count -= 1
+                if f[i].reactions[j].count <= 0 { f[i].reactions.remove(at: j) }
+            }
+            f[i].mine = e.isEmpty ? nil : e
+            if !e.isEmpty {
+                if let j = f[i].reactions.firstIndex(where: { $0.emoji == e }) { f[i].reactions[j].count += 1 } else { f[i].reactions.append(.init(emoji: e, count: 1)) }
+            }
+        } else if !reflected(a, in: f) {
+            f[i].replies.append(.init(id: "local-\(a.at.timeIntervalSince1970)", name: String(localized: "Du"), text: a.text ?? "", sticker: a.sticker ?? "", mine: true))
+            f[i].replyCount += 1
+        }
+    }
+
+    /// Reagieren: dasselbe Emoji noch einmal nimmt die Reaktion zurück.
+    func react(_ p: WatchLink.Post, _ emoji: String) {
+        let e = p.mine == emoji ? "" : emoji
+        act(.init(post: p.id, dog: p.dog, react: e, at: Date()))
+        WKInterfaceDevice.current().play(e.isEmpty ? .click : .success)
+    }
+
+    func reply(_ p: WatchLink.Post, text: String = "", sticker: String = "") {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !sticker.isEmpty else { return }
+        act(.init(post: p.id, dog: p.dog, text: text, sticker: sticker, at: Date()))
+        WKInterfaceDevice.current().play(.success)
+    }
+
+    /// Geht über die Warteschlange des Systems und kommt auch an, wenn das iPhone gerade weit weg ist.
+    private func act(_ a: WatchLink.PostAction) {
+        guard let data = try? JSONEncoder().encode(a) else { return }
+        WCSession.default.transferUserInfo([WatchLink.postActionKey: data])
+        pendingPosts.append(a)
+        var f = feed
+        Self.apply(a, to: &f)
+        feed = f
+    }
+
+    /// Ein Befehl vom iPhone für die Runde hier – direkt oder über die Warteschlange, dann nur, wenn er noch passt.
+    fileprivate func perform(_ c: WatchLink.Command, walk: Date?, sentAt: Date?, queued: Bool) {
+        guard phase != .idle, c.applies(walk: walk, sentAt: sentAt, queued: queued, running: startedAt) else {
+            // Passt er nicht (mehr), erfährt das iPhone wenigstens den richtigen Stand.
+            report()
+            return
+        }
+        switch c {
+        case .pause: pause(); WKInterfaceDevice.current().play(.stop)
+        case .resume: resume(); WKInterfaceDevice.current().play(.start)
+        case .finish: end()
+        case .discard: discardRunning()
+        }
+    }
+
+    // MARK: Einchecken
+
+    /// Orte in Reichweite, die nächsten zuerst (ohne Kennung kann das iPhone nicht einchecken).
+    func reachable() -> [WatchLink.Digest.Place] {
+        guard let here else { return [] }
+        return digest.places
+            .filter { $0.key != nil }
+            .map { ($0, here.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lon))) }
+            .filter { $0.1 <= WatchLink.checkInReach }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+
+    /// Wann hier zuletzt eingecheckt wurde, wenn es jünger als zwei Stunden ist.
+    func lastCheckIn(_ p: WatchLink.Digest.Place, now: Date = Date()) -> Date? {
+        [checkedIn[p.id], p.checkedIn].compactMap { $0 }.filter { now.timeIntervalSince($0) < 2 * 3600 }.max()
+    }
+
+    /// Geht über die Warteschlange des Systems und kommt auch an, wenn das iPhone gerade weit weg ist.
+    func checkIn(_ p: WatchLink.Digest.Place) {
+        guard let key = p.key else { return }
+        let r = WatchLink.CheckInRequest(key: key, name: p.name, type: p.type ?? "", lat: p.lat, lon: p.lon, at: Date())
+        guard let data = try? JSONEncoder().encode(r) else { return }
+        WCSession.default.transferUserInfo([WatchLink.checkInKey: data])
+        checkedIn[p.id] = r.at
+        WKInterfaceDevice.current().play(.success)
+        show(String(localized: "Eingecheckt: \(p.name)"))
     }
 
     /// Abhaken auf der Watch: Geht über die Warteschlange des Systems und kommt auch an, wenn das iPhone weit weg ist.
@@ -360,7 +503,21 @@ extension WatchModel: WCSessionDelegate {
         take(session.receivedApplicationContext)
     }
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) { take(context) }
-    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { take(message) }
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        take(message)
+        command(message, queued: false)
+    }
+    /// Ein Befehl vom iPhone, der direkt nicht ankam (Watch gerade nicht erreichbar).
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        command(userInfo, queued: true)
+    }
+
+    private nonisolated func command(_ dict: [String: Any], queued: Bool) {
+        guard let raw = dict[WatchLink.commandKey] as? String, let c = WatchLink.Command(rawValue: raw) else { return }
+        let walk = (dict[WatchLink.commandWalkKey] as? Double).map { Date(timeIntervalSince1970: $0) }
+        let at = (dict[WatchLink.commandAtKey] as? Double).map { Date(timeIntervalSince1970: $0) }
+        Task { @MainActor in self.perform(c, walk: walk, sentAt: at, queued: queued) }
+    }
 
     /// Stand der Runde und Zusammenfassung, wie sie vom iPhone kommen.
     private nonisolated func take(_ dict: [String: Any]) {
@@ -369,6 +526,9 @@ extension WatchModel: WCSessionDelegate {
         }
         if let data = dict[WatchLink.digestKey] as? Data, let d = try? JSONDecoder().decode(WatchLink.Digest.self, from: data) {
             Task { @MainActor in self.apply(d) }
+        }
+        if let data = dict[WatchLink.feedKey] as? Data, let f = try? JSONDecoder().decode([WatchLink.Post].self, from: data) {
+            Task { @MainActor in self.apply(f) }
         }
     }
 }
@@ -379,6 +539,23 @@ struct WalkView: View {
     @Environment(WatchModel.self) private var model
 
     var body: some View {
+        #if DEBUG
+        // Aufnahmen: `-neues` zeigt die Liste, `-bericht` den ersten Eintrag.
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-neues") || args.contains("-bericht") {
+            NavigationStack {
+                if args.contains("-bericht"), let p = model.feed.first { PostView(id: p.id) } else { FeedListView() }
+            }
+        } else {
+            walkBody
+        }
+        #else
+        walkBody
+        #endif
+    }
+
+    @ViewBuilder
+    private var walkBody: some View {
         if let walk = model.finished {
             FinishedView(walk: walk)
         } else if model.shownPhase == .idle {
@@ -418,6 +595,9 @@ private struct StartView: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
+                    if !model.feed.isEmpty {
+                        NavigationLink { FeedListView() } label: { row("Neues", "", symbol: "bubble.left.and.text.bubble.right") }
+                    }
                     if !d.places.isEmpty {
                         NavigationLink { PlacesView() } label: { row("Ziele", "\(d.places.count)", symbol: "location.north.circle") }
                     }
@@ -471,6 +651,7 @@ private struct PlacesView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(p.name).lineLimit(2)
                     HStack(spacing: 4) {
+                        if model.lastCheckIn(p) != nil { Image(systemName: "checkmark").foregroundStyle(Mandarine.color) }
                         Text(p.kind)
                         if let m = guide.distance(to: p) { Text("· \(WalkText.distance(m))") }
                     }
@@ -541,6 +722,7 @@ final class Guide: NSObject, CLLocationManagerDelegate {
 }
 
 private struct GuideView: View {
+    @Environment(WatchModel.self) private var model
     let place: WatchLink.Digest.Place
     let guide: Guide
     @State private var arrived = false
@@ -565,6 +747,15 @@ private struct GuideView: View {
                 Text("Suche Standort …").font(.footnote).foregroundStyle(.secondary)
             }
             Text(place.name).font(.footnote).multilineTextAlignment(.center).lineLimit(2)
+            if place.key != nil, let dist, dist <= WatchLink.checkInReach {
+                if let at = model.lastCheckIn(place) {
+                    Label(String(localized: "Eingecheckt um \(at.formatted(date: .omitted, time: .shortened))"), systemImage: "checkmark")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Mandarine.color)
+                } else {
+                    Button("Einchecken") { model.checkIn(place) }
+                        .buttonStyle(WatchButtonStyle(level: .secondary, small: true))
+                }
+            }
         }
         .onAppear { guide.start() }
         .onDisappear { guide.stop() }
@@ -641,6 +832,7 @@ private struct DuesView: View {
 private struct RunningView: View {
     @Environment(WatchModel.self) private var model
     @State private var confirmsDiscard = false
+    @State private var picksPlace = false
 
     var body: some View {
         VStack(spacing: 4) {
@@ -668,9 +860,11 @@ private struct RunningView: View {
                 .accessibilityElement(children: .combine)
             }
             if let note = model.queuedNote {
-                Text(note).font(.caption2).foregroundStyle(.secondary)
+                Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
+            } else if !open.isEmpty {
+                checkInChip
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -691,6 +885,46 @@ private struct RunningView: View {
         } message: {
             Text("Die Runde wird nicht gespeichert.")
         }
+        .sheet(isPresented: $picksPlace) {
+            List(open) { p in
+                Button { model.checkIn(p); picksPlace = false } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(p.name).lineLimit(2)
+                        Text(p.kind).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Einchecken")
+        }
+        // Einmal tippen am Handgelenk, sobald ein Ort in Reichweite kommt.
+        .onChange(of: open.first?.id) { _, id in
+            if id != nil { WKInterfaceDevice.current().play(.notification) }
+        }
+    }
+
+    /// Orte in Reichweite, an denen heute noch nicht (in den letzten zwei Stunden) eingecheckt wurde.
+    private var open: [WatchLink.Digest.Place] { model.reachable().filter { model.lastCheckIn($0) == nil } }
+
+    /// Einchecken, ohne die Runde zu unterbrechen: ein Ort direkt, mehrere zur Auswahl.
+    private var checkInChip: some View {
+        let list = open
+        return Button {
+            if list.count == 1 { model.checkIn(list[0]) } else { picksPlace = true }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "mappin.and.ellipse").font(.footnote.weight(.semibold)).foregroundStyle(Mandarine.color)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Einchecken").font(.footnote.weight(.semibold)).foregroundStyle(Mandarine.color)
+                    Text(list.count == 1 ? list[0].name : String(localized: "\(list.count) Orte in der Nähe"))
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.white.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var status: String {

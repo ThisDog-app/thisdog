@@ -61,7 +61,7 @@ struct BillingScreen: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Palette.paper)
             .glassBar(String(localized: "Abrechnung")) {
-                BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                BarCloseItem { dismiss() }
             }
             .task(id: Billing.csv(list.map(\.1))) { writeCSV(Billing.csv(list.map(\.1))) }
             // Namen und Beträge sollen nicht im temporären Ordner liegen bleiben.

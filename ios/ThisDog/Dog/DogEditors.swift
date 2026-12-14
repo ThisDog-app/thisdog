@@ -76,7 +76,7 @@ struct ProfileEditor: View {
             .background(Palette.paper)
             .glassBar(store.hasProfile ? String(localized: "Profil bearbeiten") : String(localized: "Hund anlegen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave, icon: "haken") { save() }
             }
             .onAppear {
                 guard opened == nil else { return }
@@ -170,7 +170,7 @@ struct WeightEditor: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Gewicht eintragen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if text.isEmpty { dismiss() } else { confirmsDiscard = true } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: ProfileEditor.number(text) == nil) { _ = save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: ProfileEditor.number(text) == nil, icon: "haken") { _ = save() }
             }
             .onAppear { focused = true }
             .confirmationDialog("Gewicht löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -282,7 +282,7 @@ struct HealthEditor: View {
             .glassBar(isNew ? String(localized: "\(labels.title) hinzufügen") : labels.title) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
                 // Ein Medikament ohne Namen hieße nur „Medikament“ – unter „Heute“ wüsste niemand, was zu geben ist.
-                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave, icon: "haken") { save() }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { delete() }

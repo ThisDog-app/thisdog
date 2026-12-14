@@ -1,7 +1,7 @@
 import Foundation
 
-/// Was iPhone und Watch einander schicken (WatchConnectivity). Eine Runde läuft dort, wo sie begonnen wurde:
-/// Die Watch nimmt mit eigenem GPS auf und schickt die fertige Runde; eine Runde vom iPhone steuert sie nur.
+/// Was iPhone und Watch einander schicken (WatchConnectivity). Eine Runde zeichnet das Gerät auf, auf dem sie
+/// begonnen wurde; steuern (Pause, Weiter, Abschließen, Abbrechen) lässt sie sich auf beiden.
 enum WatchLink {
     enum Phase: String, Codable, Sendable { case idle, recording, paused }
 
@@ -54,13 +54,42 @@ enum WatchLink {
         static let validFor: TimeInterval = 60 * 60
 
         func isRunning(at now: Date) -> Bool { phase != .idle && now.timeIntervalSince(sent) < Self.validFor }
+
+        func seconds(at now: Date) -> Double { (banked ?? 0) + (runningSince.map { now.timeIntervalSince($0) } ?? 0) }
+
+        /// Der Stand, den die Watch nach einem Befehl vom iPhone haben wird – bis der echte kommt.
+        mutating func expect(_ c: Command, at now: Date = Date()) {
+            switch c {
+            case .pause:
+                banked = seconds(at: now)
+                runningSince = nil
+                phase = .paused
+            case .resume:
+                runningSince = now
+                phase = .recording
+            case .finish, .discard:
+                phase = .idle
+                runningSince = nil
+            }
+        }
+    }
+
+    /// Einchecken an einem Ort, auf der Watch angetippt. Geht über die Warteschlange des Systems; das iPhone legt
+    /// den Check-in mit dem Zeitpunkt von der Watch an.
+    struct CheckInRequest: Codable, Sendable {
+        var key: String
+        var name: String
+        var type: String
+        var lat: Double
+        var lon: Double
+        var at: Date
     }
 
     enum Command: String, Sendable {
         case pause, resume, finish, discard
 
         /// Ein Befehl, der über die Warteschlange erst später ankommt, kann überholt sein. Er gilt nur für die
-        /// Runde, für die er gedacht war (`walk`: ihr Beginn, wie ihn die Watch kannte), und Pause oder Weiter
+        /// Runde, für die er gedacht war (`walk`: ihr Beginn, wie ihn der Absender kannte), und Pause oder Weiter
         /// nur, solange sie frisch sind – später gedrückt würden sie die Zeit der Runde verfälschen.
         func applies(walk: Date?, sentAt: Date?, queued: Bool, running startedAt: Date?, now: Date = Date()) -> Bool {
             guard let startedAt else { return false }
@@ -91,6 +120,11 @@ enum WatchLink {
             var kind: String
             var lat: Double
             var lon: Double
+            /// Kennung und Art für den Check-in; fehlen bei älteren Fassungen der iPhone-App (dann kein Einchecken).
+            var key: String?
+            var type: String?
+            /// Letzter Check-in hier, wenn er jünger als zwei Stunden ist.
+            var checkedIn: Date?
         }
         struct Due: Codable, Sendable, Equatable, Identifiable {
             var id: String
@@ -101,8 +135,35 @@ enum WatchLink {
             var doneable: Bool
         }
 
+        /// Eine Zeile der Abhakliste von heute (Füttern, Gabe, Runde, Fälligkeit) – wer sie erledigt hat und wann.
+        struct Chore: Codable, Sendable, Equatable, Identifiable {
+            var id: String
+            var title: String
+            var detail: String
+            /// „HH:mm“ laut Plan oder leer.
+            var time: String
+            var done: Bool
+            /// Icon-Name („napf“, „tablette“, „gassi“, „spritze“).
+            var symbol: String
+            var by: String?
+            var at: Date?
+        }
+        /// Der neueste Bericht der letzten Tage.
+        struct Note: Codable, Sendable, Equatable {
+            var text: String
+            var by: String
+            var date: Date
+            var hasPhoto = false
+        }
+
         var dogName = ""
         var weekMeters: Double = 0
+        /// Strecke je Wochentag, Montag zuerst (für die Leine im Widget).
+        var weekDays: [Double]?
+        /// Die Abhakliste und für welchen Tag sie gilt – nach Mitternacht zeigt das Widget sie nicht mehr.
+        var today: [Chore]?
+        var todayOf: Date?
+        var lastReport: Note?
         var weekWalks = 0
         var recent: [RecentWalk] = []
         var places: [Place] = []
@@ -120,10 +181,68 @@ enum WatchLink {
             return Asphalt.warning(asphalt, at: now)
         }
 
+        /// Die Abhakliste, wenn sie für heute gilt.
+        func chores(at now: Date = Date()) -> [Chore] {
+            guard let today, let todayOf, Calendar.current.isDate(todayOf, inSameDayAs: now) else { return [] }
+            return today
+        }
+
         func surface(at now: Date = Date()) -> Double? {
             asphalt.map { Asphalt.surface($0, at: now) }
         }
     }
+
+    /// Die letzten Berichte und Runden aus „Neues“ für die Watch: lesen, reagieren, kommentieren.
+    struct Post: Codable, Sendable, Equatable, Identifiable {
+        struct Tally: Codable, Sendable, Equatable { var emoji: String; var count: Int }
+        struct Reply: Codable, Sendable, Equatable, Identifiable {
+            var id: String
+            var name: String
+            var text: String
+            /// Emoji oder „icon:<Name>“, leer ohne Sticker.
+            var sticker: String
+            var mine: Bool
+        }
+
+        /// Der Eintrag („report/<id>“, „walk/<id>“) …
+        var id: String
+        /// … und der Hund, bei dem er liegt (dort liegen auch Reaktionen und Kommentare).
+        var dog: String
+        var dogName: String
+        /// Wer ihn eingetragen hat: Name oder „Du“.
+        var by: String
+        var date: Date
+        var text: String
+        /// Bei Runden.
+        var meters: Double?
+        var seconds: Double?
+        /// Kleines Vorschaubild, JPEG.
+        var photo: Data?
+        var reactions: [Tally] = []
+        /// Meine Reaktion.
+        var mine: String?
+        /// Die letzten Kommentare, ältester zuerst.
+        var replies: [Reply] = []
+        var replyCount = 0
+    }
+
+    /// Von der Watch: reagieren (`react`, dasselbe Emoji nimmt sie zurück) oder kommentieren (`text`, `sticker`).
+    struct PostAction: Codable, Sendable {
+        var post: String
+        var dog: String
+        var react: String?
+        var text: String?
+        var sticker: String?
+        var at: Date
+    }
+
+    static let feedKey = "feed"
+    static let postActionKey = "postAction"
+    /// Die Reaktionen zur Auswahl (wie `Reaction.choices` auf dem iPhone), das Herz ist der schnelle Tipp.
+    static let reactionChoices = ["❤️", "😂", "😍", "🐾", "👏", "🥹"]
+    /// Sticker zum Kommentieren (wie `Sticker.all`).
+    static let stickers = ["icon:herz", "icon:hund", "icon:napf", "icon:gassi", "icon:park", "icon:sonne", "icon:haken-kreis", "icon:pfeife",
+                           "🐶", "🦴", "🎾", "💩", "😴", "🥰", "🎉", "👍"]
 
     static let digestKey = "digest"
     /// Von der Watch: diese Fälligkeit ist erledigt (Wert: ihre Kennung).
@@ -132,8 +251,13 @@ enum WatchLink {
     static let statusKey = "status"
     static let watchStatusKey = "watchStatus"
     static let commandKey = "command"
-    /// Zum Befehl: Beginn der gemeinten Runde und wann er auf der Watch gegeben wurde (Sekunden seit 1970).
+    /// Zum Befehl: Beginn der gemeinten Runde und wann er gegeben wurde (Sekunden seit 1970). Befehle gehen in beide
+    /// Richtungen: an das Gerät, auf dem die Runde läuft.
     static let commandWalkKey = "commandWalk"
     static let commandAtKey = "commandAt"
     static let walkKey = "walk"
+    /// Von der Watch: Check-in (Wert: `CheckInRequest` als JSON).
+    static let checkInKey = "checkIn"
+    /// Wie weit man von einem Ort weg sein darf, um einzuchecken (wie `CheckIns.reach` auf dem iPhone).
+    static let checkInReach: Double = 300
 }

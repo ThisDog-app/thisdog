@@ -52,7 +52,7 @@ struct RecoverySheet: View {
             }
             .background(Palette.paper)
             .tint(Palette.accentText)
-            .glassBar { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar { BarCloseItem { dismiss() } }
         }
         .privacyCover()
     }

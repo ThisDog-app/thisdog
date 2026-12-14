@@ -26,6 +26,8 @@ final class WalkRecorder: NSObject {
     private(set) var startedAt: Date?
     /// Läuft gerade eine Runde auf der Watch? Dann bietet das iPhone keine zweite an.
     private(set) var runsOnWatch = false
+    /// Der letzte Stand dieser Runde auf der Watch (Strecke, Zeit, Pause), solange sie läuft.
+    private(set) var onWatch: WatchLink.WatchStatus?
     /// Pipi, Kot, Erbrochen, Durchfall – unterwegs angetippt.
     private(set) var marks: [WalkMark] = []
 
@@ -44,6 +46,8 @@ final class WalkRecorder: NSObject {
     @ObservationIgnored var onEnd: (() -> Void)?
     /// Der Stand hat sich geändert (für die Watch): Start, Pause, Ende und alle 50 m.
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Schickt einen Befehl an die Runde auf der Watch.
+    @ObservationIgnored var commandWatch: ((WatchLink.Command) -> Void)?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var last: CLLocation?
@@ -83,6 +87,24 @@ final class WalkRecorder: NSObject {
 
     var pace: Double? { meters >= 100 ? seconds() / 60 / (meters / 1000) : nil }
 
+    // MARK: Hier oder auf der Watch
+
+    /// Läuft die Runde auf der Watch (und nicht hier)? Dann zeigt und steuert das iPhone sie von dort.
+    var followsWatch: Bool { phase == .idle && runsOnWatch }
+    var shownPaused: Bool { followsWatch ? onWatch?.phase == .paused : phase == .paused }
+    var shownMeters: Double { followsWatch ? onWatch?.meters ?? 0 : meters }
+    func shownSeconds(at now: Date = Date()) -> Double { followsWatch ? onWatch?.seconds(at: now) ?? 0 : seconds(at: now) }
+    var shownPace: Double? {
+        let m = shownMeters
+        return m >= 100 ? shownSeconds() / 60 / (m / 1000) : nil
+    }
+
+    /// Pause, Weiter, Abschließen oder Abbrechen für die Runde auf der Watch.
+    func control(_ c: WatchLink.Command) {
+        guard followsWatch else { return }
+        commandWatch?(c)
+    }
+
     /// Für „Wohin heute?“: einmal den Standort, ohne aufzuzeichnen. Ist er abgelehnt, geht es in die Einstellungen –
     /// sonst bewirkte „Standort freigeben“ nichts.
     func locateOnce() {
@@ -93,8 +115,9 @@ final class WalkRecorder: NSObject {
 
     /// Läuft auf der Watch eine Runde? Dann zeigt das iPhone sie auf dem Sperrbildschirm und in der Dynamic Island,
     /// mit dem Stand, den die Watch schickt (`state`; ohne ihn bleibt die Anzeige, wie sie ist).
-    func watchWalk(running: Bool, state: WalkActivityAttributes.ContentState? = nil, startedAt: Date? = nil) {
+    func watchWalk(running: Bool, state: WalkActivityAttributes.ContentState? = nil, startedAt: Date? = nil, status: WatchLink.WatchStatus? = nil) {
         runsOnWatch = running
+        onWatch = running ? (status ?? onWatch) : nil
         guard liveLocation, phase == .idle else { return }
         if running {
             if let state { showWatchActivity(state, startedAt: startedAt) }

@@ -347,7 +347,10 @@ struct HomeScreen: View {
     }
 
     private var walkLine: String {
-        if recorder.runsOnWatch { return String(localized: "Die Runde läuft auf deiner Watch.") }
+        if recorder.runsOnWatch {
+            guard let m = recorder.onWatch?.meters else { return String(localized: "Die Runde läuft auf deiner Watch.") }
+            return String(localized: "Auf der Watch: \(WalkText.distance(m)) bis jetzt.")
+        }
         if recorder.phase != .idle { return String(localized: "\(WalkText.distance(recorder.meters)) bis jetzt. Viel Spaß.") }
         if !todayWalks.isEmpty {
             let m = todayWalks.reduce(0) { $0 + $1.meters }, s = todayWalks.reduce(0) { $0 + $1.seconds }

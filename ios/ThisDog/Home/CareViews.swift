@@ -69,9 +69,9 @@ struct CareDetailSheet: View {
                     BarTextItem(title: String(localized: "Abbrechen"), cancel: true) {
                         if changed(care) { confirmsDiscard = true } else { dismiss() }
                     }
-                    BarTextItem(title: String(localized: "Sichern"), disabled: !changed(care)) { save(care) }
+                    BarTextItem(title: String(localized: "Sichern"), disabled: !changed(care), icon: "haken") { save(care) }
                 } else {
-                    BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                    BarCloseItem { dismiss() }
                 }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
@@ -235,7 +235,7 @@ struct CareLogSheet: View {
             .background(Palette.paper)
             // Die große Überschrift steht im Inhalt – in der Leiste nur „Fertig“, sonst stünde sie doppelt da.
             .glassBar {
-                BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                BarCloseItem { dismiss() }
             }
             .sheet(item: $detail) { r in
                 CareDetailSheet(careID: r.care).environment(r.store)

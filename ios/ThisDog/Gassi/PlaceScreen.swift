@@ -156,6 +156,7 @@ struct PlaceScreen: View {
             .padding(.bottom, 32)
         }
         .background(Palette.paper)
+        .swipeBack(enabled: parent != nil && onClose != nil) { onClose?() }
         .sheet(isPresented: $rating) {
             RatePlaceSheet(place: place) { summary in
                 place.votes = summary.votes; place.voters = summary.voters; place.sizes = summary.sizes
@@ -598,7 +599,7 @@ struct RatePlaceSheet: View {
             .background(Palette.paper)
             .glassBar(place.name) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: saving) { Task { await save() } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: saving, icon: "haken") { Task { await save() } }
             }
         }
         .tint(Palette.accentText)
@@ -703,7 +704,7 @@ struct AddPlaceSheet: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Ort eintragen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Eintragen"), disabled: !canSave) { Task { await save() } }
+                BarTextItem(title: String(localized: "Eintragen"), disabled: !canSave, icon: "haken") { Task { await save() } }
             }
         }
         .tint(Palette.accentText)

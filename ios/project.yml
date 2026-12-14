@@ -13,7 +13,7 @@ settings:
     # Texte kommen aus Shared/Localizable.xcstrings; Xcode sammelt neue Texte beim Bauen selbst ein.
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
-    CURRENT_PROJECT_VERSION: "25"
+    CURRENT_PROJECT_VERSION: "26"
 targets:
   ThisDog:
     type: application
@@ -79,6 +79,7 @@ targets:
       - ThisDogWidgets
       - SharedWidgets
       - Shared
+      - SharedIcons
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.thisDog.widgets
@@ -122,8 +123,10 @@ targets:
     deploymentTarget: "27.0"
     sources:
       - ThisDogWatch
+      - SharedIcons
       - path: Shared/WalkTrack.swift
       - path: Shared/WatchLink.swift
+      - path: Shared/LeashShape.swift
       - path: Shared/Asphalt.swift
       - path: Shared/DigestShelf.swift
       - path: Shared/AppLocale.swift
@@ -154,8 +157,10 @@ targets:
     sources:
       - ThisDogWatchWidgets
       - SharedWidgets
+      - SharedIcons
       - path: Shared/WalkTrack.swift
       - path: Shared/WatchLink.swift
+      - path: Shared/LeashShape.swift
       - path: Shared/Asphalt.swift
       - path: Shared/DigestShelf.swift
       - path: Shared/AppLocale.swift

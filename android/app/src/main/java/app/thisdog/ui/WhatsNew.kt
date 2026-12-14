@@ -152,7 +152,7 @@ fun WhatsNewScreen(onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         DialogBars()
         Column(Modifier.fillMaxSize().background(p.paper).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            TextLink(L.t("Fertig"), Modifier.align(Alignment.End).padding(horizontal = 20.dp), onClick = onDismiss)
+            Box(Modifier.align(Alignment.End).padding(horizontal = 20.dp)) { SymbolButton(Sym.CLOSE, L.t("Schließen"), outlined = false, onClick = onDismiss) }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(L.t("Was ist neu"), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 48.sp, color = p.ink)

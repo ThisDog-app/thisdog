@@ -48,7 +48,7 @@ struct HandoverEditor: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Übergabe")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern")) { save() }
+                BarTextItem(title: String(localized: "Sichern"), icon: "haken") { save() }
             }
             .onAppear { if opened == nil { draft = store.handover; opened = draft } }
         }
@@ -138,7 +138,7 @@ struct HandoverReader: View {
             }
             .background(Palette.paper)
             .glassBar(String(localized: "Übergabe")) {
-                BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                BarCloseItem { dismiss() }
             }
         }
         .tint(Palette.accentText)

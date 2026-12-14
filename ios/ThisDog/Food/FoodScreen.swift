@@ -44,6 +44,8 @@ struct KnowledgeScreen: View {
             .background(Palette.paper)
             .clearsTabDock()
             .toolbar(.hidden, for: .navigationBar)
+            // Auf dem iPad ein Vollbild ohne Wegwischen nach unten: dort vom Rand zurückwischen.
+            .swipeBack(enabled: onClose != nil && hClass == .regular) { onClose?() }
             .safeAreaBar(edge: .top, spacing: 0) {
                 // Aufgeklappt links oben in der linken Hälfte – nicht mittig über dem Knick.
                 HStack(spacing: 8) {
@@ -113,6 +115,8 @@ struct FoodCheck: View {
 
     var body: some View {
         content
+            // In einer Kategorie: vom Rand wischen führt zurück zu allen Kategorien.
+            .swipeBack(enabled: category != nil && query.isEmpty) { withAnimation(.snappy) { category = nil } }
             .task { await demoTyping() }
             .sheet(isPresented: $scanning) {
                 FoodScanner { terms in

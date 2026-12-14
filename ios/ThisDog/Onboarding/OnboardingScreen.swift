@@ -102,6 +102,11 @@ struct OnboardingScreen: View {
         }
         .background(Palette.soft.ignoresSafeArea())
         .tint(Palette.accentText)
+        .swipeBack(enabled: previous != nil) {
+            guard let back = previous else { return }
+            if step == .pack { alreadyInPack = false }
+            go(back)
+        }
         #if DEBUG
         .onAppear {
             let args = ProcessInfo.processInfo.arguments

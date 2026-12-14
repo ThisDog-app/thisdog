@@ -330,6 +330,7 @@ struct FeedReportCard: View {
         }
         .padding(16)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .feedCardTap(enabled: !inThread, open: openThread)
         .fullScreenCover(isPresented: $shown) {
             ImageViewer(image: item.dog.image(of: report), title: report.text.isEmpty ? String(localized: "Bericht") : report.text)
         }
@@ -406,6 +407,7 @@ struct FeedWalkCard: View {
         }
         .padding(16)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .feedCardTap(enabled: !inThread, open: openThread)
     }
 
     private func number(_ value: String, unit: String?) -> some View {
@@ -508,5 +510,14 @@ struct FeedRow: View {
             return String(localized: "Tagebuch: \(what)")
         default: return ""
         }
+    }
+}
+
+extension View {
+    /// Die ganze Karte öffnet den Eintrag mit seinen Kommentaren; Buttons darin (Herz, Foto, Menü) gehen vor.
+    fileprivate func feedCardTap(enabled: Bool, open: @escaping () -> Void) -> some View {
+        contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .onTapGesture { if enabled { open() } }
+            .accessibilityAction(named: Text("Öffnen")) { if enabled { open() } }
     }
 }

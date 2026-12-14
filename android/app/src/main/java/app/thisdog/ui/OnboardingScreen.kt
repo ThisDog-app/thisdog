@@ -299,7 +299,7 @@ fun RecoveryDialog(code: String, onSaved: () -> Unit, onDismiss: () -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
         DialogBars()
         Column(Modifier.fillMaxSize().background(p.paper).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            TextLink(L.t("Fertig"), Modifier.align(Alignment.End).padding(horizontal = 8.dp), onClick = onDismiss)
+            Box(Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { SymbolButton(Sym.CLOSE, L.t("Schließen"), outlined = false, onClick = onDismiss) }
             Head(L.t("Falls alle Telefone weg sind"))
             Copy(L.t("Mit diesem Schlüssel kommst du wieder an die Termine, Impfungen und Runden deines Hundes. Heb ihn gut auf, am besten in deinem Passwortmanager oder ausgedruckt bei den Impfpapieren."))
             Text(code, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(16.dp)).padding(16.dp))

@@ -224,7 +224,7 @@ struct GassiScreen: View {
             } else if idle {
                 VStack(spacing: 12) {
                     HeatBanner()
-                    startButton
+                    if recorder.runsOnWatch { watchWalk } else { startButton }
                     if !recorder.runsOnWatch, selected == nil { AlongPicker() }
                     if recorder.runsOnWatch, selected == nil { reachableSection }
                     reiterLeiste
@@ -233,13 +233,7 @@ struct GassiScreen: View {
                 VStack(alignment: .leading, spacing: 18) {
                     LiveStats(compact: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .topTrailing) {
-                            // Als eigenes Menü abgesetzt und mit Rückfrage: Abbrechen ist die Ausnahme.
-                            Button { confirmsDiscard = true } label: { LineIcon("kreuz", size: 18) }
-                                .buttonStyle(.symbol)
-                                .accessibilityLabel(String(localized: "Runde abbrechen"))
-                                .offset(y: -10)
-                        }
+                        .overlay(alignment: .topTrailing) { discardButton }
                     if recorder.isDenied {
                         LocationOffNote(text: String(localized: "Standort ist aus: Es zählt nur die Zeit."))
                     }
@@ -500,7 +494,7 @@ struct GassiScreen: View {
     @ViewBuilder
     private var rundenList: some View {
         if let walk = shownWalk {
-            walkDetail(walk)
+            walkDetail(walk).swipeBack { show(nil) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 WeekLeash(walks: dogs.walks)
@@ -804,24 +798,42 @@ struct GassiScreen: View {
         if selected?.id == p.id { selected = p }
     }
 
-    @ViewBuilder
     private var startButton: some View {
-        if recorder.runsOnWatch {
-            Text("Die Runde läuft auf deiner Watch.")
-                .font(.headline)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-        } else {
-            Button {
-                if recorder.isDenied { asksLocation = true } else { recorder.start() }
-            } label: {
-                Text("Runde starten")
-            }
-            .buttonStyle(.accent)
-            .sensoryFeedback(.start, trigger: recorder.phase == .recording)
+        Button {
+            if recorder.isDenied { asksLocation = true } else { recorder.start() }
+        } label: {
+            Text("Runde starten")
         }
+        .buttonStyle(.accent)
+        .sensoryFeedback(.start, trigger: recorder.phase == .recording)
+    }
+
+    /// Die Runde läuft auf der Watch: Stand von dort, und steuern lässt sie sich auch hier.
+    @ViewBuilder
+    private var watchWalk: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // Ältere Fassungen der Watch-App schicken keine Strecke und Zeit.
+            if recorder.onWatch?.banked != nil {
+                LiveStats(compact: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .topTrailing) { discardButton }
+            } else {
+                HStack {
+                    Text("Die Runde läuft auf deiner Watch.").font(.headline).foregroundStyle(Palette.ink)
+                    Spacer(minLength: 8)
+                    discardButton
+                }
+            }
+            controls
+        }
+    }
+
+    private var discardButton: some View {
+        // Als eigenes Menü abgesetzt und mit Rückfrage: Abbrechen ist die Ausnahme.
+        Button { confirmsDiscard = true } label: { LineIcon("kreuz", size: 18) }
+            .buttonStyle(.symbol)
+            .accessibilityLabel(String(localized: "Runde abbrechen"))
+            .offset(y: -10)
     }
 
     private func loadPlaces() async {
@@ -845,15 +857,23 @@ struct GassiScreen: View {
 
     // MARK: Unterwegs
 
+    /// Pause, Weiter und Abschließen – für die Runde hier oder die auf der Watch.
     private var controls: some View {
         HStack(spacing: 12) {
             Button {
-                recorder.phase == .paused ? recorder.resume() : recorder.pause()
+                if recorder.followsWatch {
+                    recorder.control(recorder.shownPaused ? .resume : .pause)
+                } else {
+                    recorder.phase == .paused ? recorder.resume() : recorder.pause()
+                }
             } label: {
-                Text(recorder.phase == .paused ? String(localized: "Weiter") : String(localized: "Pause"))
+                Text(recorder.shownPaused ? String(localized: "Weiter") : String(localized: "Pause"))
             }
             .buttonStyle(.secondary)
             Button {
+                // Die Runde der Watch schließt die Watch ab und schickt sie her; bei welchen Hunden sie landet,
+                // entscheidet wie immer „Wer kommt mit?“.
+                if recorder.followsWatch { recorder.control(.finish); return }
                 // Abschließen heißt Behalten: Wer die Runde nicht will, bricht sie ab.
                 if let walk = recorder.finish() {
                     // Bei jedem Hund, der mitkam, dieselbe Runde; „Wer war dabei?“ lässt es danach noch ändern.
@@ -867,9 +887,11 @@ struct GassiScreen: View {
             }
             .buttonStyle(.confirm)
         }
-        .sensoryFeedback(.selection, trigger: recorder.phase)
+        .sensoryFeedback(.selection, trigger: recorder.shownPaused)
         .confirmationDialog("Runde abbrechen?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
-            Button("Runde verwerfen", role: .destructive) { recorder.discard() }
+            Button("Runde verwerfen", role: .destructive) {
+                if recorder.followsWatch { recorder.control(.discard) } else { recorder.discard() }
+            }
             Button("Weiterlaufen", role: .cancel) {}
         } message: {
             Text("Die Runde wird nicht gespeichert.")

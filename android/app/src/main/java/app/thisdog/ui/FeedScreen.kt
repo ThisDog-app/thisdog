@@ -215,7 +215,8 @@ fun FeedScreen(wide: Boolean, onTab: (AppTab) -> Unit) {
 fun FeedEntry(item: Feed.Item, onThread: (FeedRef) -> Unit, onCare: () -> Unit, onTab: (AppTab) -> Unit) {
     when (item.kind) {
         Feed.Kind.REPORT -> item.store.reports.firstOrNull { it.id == item.id }?.let { r ->
-            FeedCard(item) {
+            // Die ganze Karte öffnet den Bericht mit seinen Kommentaren, wie bei Runden.
+            FeedCard(item, onClick = { onThread(item.ref!!) }) {
                 ReportBody(r, item.store)
                 FeedTalkBar(item.store, item.ref!!) { onThread(item.ref) }
             }

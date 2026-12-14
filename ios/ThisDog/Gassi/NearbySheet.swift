@@ -53,7 +53,7 @@ struct NearbySheet: View {
             }
             .background(Palette.paper)
             .tint(Palette.accentText)
-            .glassBar { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar { BarCloseItem { dismiss() } }
         }
         .onAppear { startSharing() }
         .onDisappear { share.stop() }

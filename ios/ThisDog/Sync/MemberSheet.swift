@@ -58,7 +58,7 @@ struct MemberSheet: View {
             .background(Palette.paper)
             .disabled(working)
             .glassBar(member.map { isMe ? String(localized: "Du im Rudel") : $0.name } ?? "") {
-                BarTextItem(title: String(localized: "Fertig")) { if spanPending { confirmsDiscard = true } else { dismiss() } }
+                BarCloseItem { if spanPending { confirmsDiscard = true } else { dismiss() } }
             }
         }
         .discardGuard(hasChanges: spanPending, confirm: $confirmsDiscard, wording: .span, save: {

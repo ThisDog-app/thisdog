@@ -252,17 +252,27 @@ struct LiveStats: View {
                 HStack(spacing: 8) {
                     Circle().fill(Palette.accent).frame(width: 8, height: 8)
                         .background(Circle().fill(Palette.soft).frame(width: 18, height: 18))
-                        .opacity(recorder.phase == .paused ? 0.3 : 1)
-                    Text(recorder.phase == .paused ? String(localized: "Pause") : String(localized: "Unterwegs"))
+                        .opacity(recorder.shownPaused ? 0.3 : 1)
+                    Text(label)
                         .font(.footnote.weight(.semibold)).foregroundStyle(Palette.accentText)
                 }
-                stat(String(localized: "Zeit"), WalkText.clock(recorder.seconds(at: ctx.date)), size: compact ? 88 : 112)
+                stat(String(localized: "Zeit"), WalkText.clock(recorder.shownSeconds(at: ctx.date)), size: compact ? 88 : 112)
                 HStack(alignment: .top, spacing: 40) {
-                    stat(String(localized: "Strecke"), WalkText.km(recorder.meters), unit: "km", size: compact ? 40 : 52)
-                    stat(String(localized: "Tempo"), WalkText.pace(recorder.pace), unit: "/km", size: compact ? 40 : 52)
+                    stat(String(localized: "Strecke"), WalkText.km(recorder.shownMeters), unit: "km", size: compact ? 40 : 52)
+                    stat(String(localized: "Tempo"), WalkText.pace(recorder.shownPace), unit: "/km", size: compact ? 40 : 52)
                 }
-                if !recorder.splits.isEmpty && !compact { splitsLeash }
+                if !recorder.splits.isEmpty && !compact && !recorder.followsWatch { splitsLeash }
             }
+        }
+    }
+
+    /// „Unterwegs“, „Pause“ – mit „auf der Watch“, wenn sie dort läuft.
+    private var label: String {
+        switch (recorder.shownPaused, recorder.followsWatch) {
+        case (false, false): String(localized: "Unterwegs")
+        case (true, false): String(localized: "Pause")
+        case (false, true): String(localized: "Unterwegs mit der Watch")
+        case (true, true): String(localized: "Pause auf der Watch")
         }
     }
 

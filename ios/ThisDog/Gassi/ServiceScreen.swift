@@ -300,6 +300,7 @@ struct ServiceScreen: View {
             .padding(.bottom, 32)
         }
         .background(Palette.paper)
+        .swipeBack(perform: onClose)
         .onAppear { countTap() }
     }
 

@@ -44,10 +44,10 @@ struct ThisDogApp: App {
         _recorder = State(initialValue: recorder)
         _heat = State(initialValue: heat)
         _watch = State(initialValue: watch)
-        watch.connect(dogs: dogs, recorder: recorder, heat: heat)
+        watch.connect(dogs: dogs, account: account, recorder: recorder, heat: heat)
         // Auch hier, nicht erst mit der Oberfläche: Startet iOS die App nur im Hintergrund („Erledigt“ in einer
         // Mitteilung, stille Mitteilung des Rudels), gäbe es sonst keinen Speicher, und der Tipp ginge verloren.
-        dogs.onEventsChanged = { [services, dogs] in services.apply(dogs) }
+        dogs.onEventsChanged = { [services, dogs, watch] in services.apply(dogs); watch.refresh() }
         dogs.onLocalChange = { [account, watch] _ in account.scheduleSync(); watch.refresh() }
         delegate.account = account
         delegate.dogs = dogs
@@ -75,7 +75,10 @@ struct ThisDogApp: App {
                     if ProcessInfo.processInfo.arguments.contains("-revier") { dogs.active.seedCheckIns() }
                     if ProcessInfo.processInfo.arguments.contains("-rudel") { account.presentsPack = true }
                     if ProcessInfo.processInfo.arguments.contains("-runde"), recorder.phase == .idle { recorder.start() }
-                    if ProcessInfo.processInfo.arguments.contains("-watchrunde") { recorder.watchWalk(running: true) }
+                    if ProcessInfo.processInfo.arguments.contains("-watchrunde") {
+                        recorder.watchWalk(running: true, status: .init(phase: .recording, meters: 1840, banked: 1421, runningSince: Date(),
+                                                                        startedAt: Date().addingTimeInterval(-1500)))
+                    }
                     let args = ProcessInfo.processInfo.arguments
                     if let i = args.firstIndex(of: "-rudeldemo") {
                         let photo = i + 1 < args.count ? try? Data(contentsOf: URL(fileURLWithPath: args[i + 1])) : nil

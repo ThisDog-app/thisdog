@@ -290,7 +290,7 @@ struct CheckSheet: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Vor Ort prüfen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: saving || !complete || !near) { Task { await save() } }
+                BarTextItem(title: String(localized: "Sichern"), disabled: saving || !complete || !near, icon: "haken") { Task { await save() } }
             }
             .sheet(item: Binding(get: { camera.map { Slot(name: $0) } }, set: { camera = $0?.name })) { slot in
                 CameraPicker { img in
@@ -372,7 +372,7 @@ struct MyChecksScreen: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
-            .glassBar(String(localized: "Meine Prüfungen")) { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar(String(localized: "Meine Prüfungen")) { BarCloseItem { dismiss() } }
             .task {
                 await CheckQueue.flush()
                 waiting = CheckQueue.items

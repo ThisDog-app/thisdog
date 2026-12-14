@@ -203,7 +203,7 @@ struct ManualWalkSheet: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Runde nachtragen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern")) { _ = save() }
+                BarTextItem(title: String(localized: "Sichern"), icon: "haken") { _ = save() }
             }
             .onAppear { if along.isEmpty { along = [dogs.active.id] } }
         }
@@ -302,7 +302,7 @@ struct EditWalkSheet: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Runde bearbeiten")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern"), disabled: !hasChanges) { save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !hasChanges, icon: "haken") { save() }
             }
         }
         .discardGuard(hasChanges: hasChanges, confirm: $confirmDiscard, save: { save(); return true }) { dismiss() }

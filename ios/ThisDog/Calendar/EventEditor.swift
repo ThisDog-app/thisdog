@@ -177,7 +177,7 @@ struct EventEditor: View {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) {
                     if hasChanges || commentPending { confirmsDiscard = true } else { dismiss() }
                 }
-                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave) { sendComment(); save() }
+                BarTextItem(title: String(localized: "Sichern"), disabled: !canSave, icon: "haken") { sendComment(); save() }
             }
             // Termin geändert, Kommentar angefangen oder beides: Die Rückfrage sagt, was „Sichern“ dann tut.
             .discardGuard(hasChanges: hasChanges || commentPending, confirm: $confirmsDiscard,

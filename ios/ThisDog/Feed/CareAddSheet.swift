@@ -82,7 +82,7 @@ struct CareAddSheet: View {
             .background(Palette.paper)
             .glassBar(what == Care.med ? String(localized: "Gabe nachtragen") : String(localized: "Füttern nachtragen")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Eintragen"), disabled: !canSave) { save() }
+                BarTextItem(title: String(localized: "Eintragen"), disabled: !canSave, icon: "haken") { save() }
             }
             .onAppear {
                 if dogID.isEmpty { dogID = dogs.active.id }

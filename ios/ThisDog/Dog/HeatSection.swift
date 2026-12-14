@@ -122,7 +122,7 @@ struct HeatEditor: View {
             .background(Palette.paper)
             .glassBar(String(localized: "Läufigkeit")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern")) { save() }
+                BarTextItem(title: String(localized: "Sichern"), icon: "haken") { save() }
             }
             .confirmationDialog("Eintrag löschen?", isPresented: $confirmsDelete, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { store.deleteHeat(id: cycle.id); dismiss() }

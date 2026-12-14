@@ -190,7 +190,7 @@ struct WhatsNewScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.paper)
-            .glassBar { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar { BarCloseItem { dismiss() } }
         }
         .tint(Palette.accentText)
         .onAppear { WhatsNew.markSeen() }

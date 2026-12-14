@@ -1,31 +1,95 @@
 import SwiftUI
 
-/// „Fertig“, „Abbrechen“, „Sichern“ … als Glaskapsel. `cancel` steht links, alles andere rechts.
+/// Ein Button in der Leiste. Wie in iOS üblich als Symbol: Abbrechen (`cancel`) ist ein Kreuz links, Übernehmen
+/// (`icon: "haken"`) ein Haken rechts in Mandarine, Senden das Senden-Symbol. Ohne Symbol („Melden“, „Einladen“) eine
+/// Glaskapsel mit Text. Der Titel bleibt die Beschriftung für VoiceOver.
 struct BarTextItem: View {
     let title: String
     var cancel = false
     var role: ButtonRole?
     var disabled = false
+    /// Name eines LineIcon statt des Texts; bei `cancel` immer das Kreuz.
+    var icon: String? = nil
+    let action: () -> Void
+
+    private var symbol: String? { cancel ? "kreuz" : icon }
+    /// Übernehmen und Senden stehen getönt da, Abbrechen neutral.
+    private var prominent: Bool { !cancel && icon != nil && role != .destructive }
+
+    var body: some View {
+        Group {
+            if let symbol {
+                Button(role: role, action: action) {
+                    LineIcon(symbol, size: cancel ? 18 : 20)
+                        .foregroundStyle(prominent ? Palette.onAccent : Palette.ink2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(prominent ? .regular.tint(Palette.accent).interactive() : .regular.interactive(), in: Circle())
+                .accessibilityLabel(title)
+            } else {
+                Button(role: role, action: action) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .contentShape(Capsule())
+                        .contentShape(.hoverEffect, Capsule())
+                        .hoverEffect(.highlight)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(role == .destructive ? Palette.danger : Palette.accentText)
+                .glassEffect(.regular, in: Capsule())
+            }
+        }
+        .opacity(disabled ? 0.4 : 1)
+        .disabled(disabled)
+        .modifier(CancelShortcut(on: cancel))
+        .layoutValue(key: BarLeading.self, value: cancel)
+    }
+}
+
+/// Esc auf dem iPad schließt wie Abbrechen.
+private struct CancelShortcut: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.keyboardShortcut(.cancelAction) } else { content }
+    }
+}
+
+/// Schließen für Sheets, die nur angesehen werden oder von selbst sichern. Auf dem iPhone ist das der Griff oben: Man
+/// wischt das Sheet nach unten weg, ein Button wäre doppelt (VoiceOver schließt mit der Zwei-Finger-Geste „Zurück“). Auf
+/// dem iPad, oft mit Maus oder Tastatur, ein runder Glas-Button mit Kreuz.
+struct BarCloseItem: View {
+    @Environment(\.horizontalSizeClass) private var hClass
     let action: () -> Void
 
     var body: some View {
-        Button(role: role, action: action) {
-            Text(title)
-                .font(.body.weight(cancel ? .regular : .semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 16)
-                .frame(height: 44)
-                .contentShape(Capsule())
-                .contentShape(.hoverEffect, Capsule())
-                .hoverEffect(.highlight)
+        if hClass == .regular {
+            Button(action: action) {
+                LineIcon("kreuz", size: 18)
+                    .foregroundStyle(Palette.ink2)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .contentShape(.hoverEffect, Circle())
+                    .hoverEffect(.highlight)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: Circle())
+            .accessibilityLabel(String(localized: "Schließen"))
+            .keyboardShortcut(.cancelAction)
+            .layoutValue(key: BarLeading.self, value: false)
+        } else {
+            Color.clear.frame(width: 1, height: 44)
+                .presentationDragIndicator(.visible)
+                .accessibilityHidden(true)
+                .layoutValue(key: BarLeading.self, value: false)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(role == .destructive ? Palette.danger : cancel ? Palette.ink : Palette.accentText)
-        .opacity(disabled ? 0.4 : 1)
-        .disabled(disabled)
-        .glassEffect(.regular, in: Capsule())
-        .layoutValue(key: BarLeading.self, value: cancel)
     }
 }
 
@@ -264,12 +328,13 @@ struct TwoPane<Left: View, Right: View>: View {
                         }
                         .padding(.horizontal, 20).padding(.bottom, 24)
                     }
-                    .glassBar { BarTextItem(title: String(localized: "Fertig"), action: close) }
+                    .glassBar { BarCloseItem(action: close) }
                 }
             }
         }
         .background(Palette.paper)
         .tint(Palette.accentText)
+        .swipeBack(perform: close)
     }
 }
 
@@ -282,5 +347,83 @@ extension View {
         } else {
             sheet(isPresented: isPresented, content: content)
         }
+    }
+}
+
+/// Vom linken Rand nach rechts wischen geht eine Ebene zurück – wie in jeder iOS-App mit Navigation. ThisDog baut seine
+/// Ebenen selbst (Breadcrumbs, Kategorien, Schritte, Vollbild auf dem iPad), darum kommt die Geste hier dazu: Die
+/// Ansicht folgt dem Finger, ab einem Drittel der Breite oder mit Schwung geht es zurück, sonst federt sie zurück.
+private struct SwipeBack: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+    /// Liegt diese Ebene in einer anderen mit derselben Geste, zählt nur die innerste (Kategorie im Food-Check, nicht
+    /// gleich das ganze Wissen).
+    @Environment(\.swipeBackScope) private var outer
+    @State private var scope = SwipeBackScope()
+    @State private var registered = false
+    @State private var frame: CGRect = .zero
+    @State private var drag: CGFloat = 0
+    @State private var tracking = false
+
+    /// Nur Wischen, das hier beginnt, zählt – sonst kämen sich die Geste und waagrechte Listen, Karten und Regler in die Quere.
+    static let edge: CGFloat = 30
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.swipeBackScope, scope)
+            .offset(x: drag)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .onAppear(perform: register)
+            .onChange(of: enabled) { register() }
+            .onDisappear { if registered { outer?.inner -= 1; registered = false } }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .onChanged { v in
+                        if !tracking {
+                            // Am Rand begonnen und eher waagrecht als senkrecht – und keine Ebene darin will selbst zurück.
+                            guard scope.inner == 0, v.startLocation.x - frame.minX < Self.edge,
+                                  v.translation.width > abs(v.translation.height) * 1.2 else { return }
+                            tracking = true
+                        }
+                        drag = max(0, v.translation.width)
+                    }
+                    .onEnded { v in
+                        guard tracking else { return }
+                        tracking = false
+                        let width = max(frame.width, 1)
+                        if v.translation.width > width / 3 || v.predictedEndTranslation.width > width * 0.6 {
+                            withAnimation(.easeOut(duration: 0.18)) { drag = width } completion: {
+                                action()
+                                drag = 0
+                            }
+                        } else {
+                            withAnimation(.spring(duration: 0.3, bounce: 0.2)) { drag = 0 }
+                        }
+                    },
+                isEnabled: enabled)
+            .sensoryFeedback(.impact(weight: .light), trigger: drag > max(frame.width, 1) / 3) { _, now in now }
+    }
+
+    private func register() {
+        guard enabled != registered else { return }
+        outer?.inner += enabled ? 1 : -1
+        registered = enabled
+    }
+}
+
+/// Wie viele Ebenen darin gerade selbst zurückwischen lassen – gelesen nur beim Beginn einer Geste, darum ohne Beobachtung.
+@MainActor final class SwipeBackScope {
+    var inner = 0
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var swipeBackScope: SwipeBackScope? = nil
+}
+
+extension View {
+    /// Vom linken Rand nach rechts wischen führt `action` aus (eine Ebene zurück). `enabled: false` schaltet die Geste ab,
+    /// etwa auf der obersten Ebene.
+    func swipeBack(enabled: Bool = true, perform action: @escaping () -> Void) -> some View {
+        modifier(SwipeBack(enabled: enabled, action: action))
     }
 }

@@ -90,6 +90,8 @@ private fun FoodCheck(wide: Boolean, quer: Boolean) {
     var query by remember { mutableStateOf(KnowledgeDemo.suche) }
     var picked by remember { mutableStateOf<Food?>(null) }
     var category by remember { mutableStateOf<String?>(null) }
+    // In einer Kategorie führt die Zurück-Geste zu allen Kategorien, nicht gleich aus dem Wissen hinaus.
+    androidx.activity.compose.BackHandler(category != null && query.isEmpty()) { category = null }
     val hits = remember(query, c.search) { c.search.search(query, 12) }
     val answer = picked ?: hits.firstOrNull()?.food
     val bottom = dockClearance()

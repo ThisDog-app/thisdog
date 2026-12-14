@@ -46,7 +46,7 @@ struct SettingsScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.paper)
-            .glassBar { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar { BarCloseItem { dismiss() } }
             .animation(.snappy, value: account.state)
             .sheet(isPresented: $showsReminders) { CalendarSettings() }
             .sheet(isPresented: $choosesTransfer) {

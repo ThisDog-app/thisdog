@@ -34,7 +34,7 @@ struct CalendarSettings: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
-            .glassBar(String(localized: "Erinnerungen und Kalender")) { BarTextItem(title: String(localized: "Fertig")) { dismiss() } }
+            .glassBar(String(localized: "Erinnerungen und Kalender")) { BarCloseItem { dismiss() } }
         }
         .tint(Palette.accentText)
         .onAppear {

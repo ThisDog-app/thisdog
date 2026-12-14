@@ -48,7 +48,7 @@ struct DocumentsScreen: View {
             }
             .background(Palette.paper)
             .glassBar(String(localized: "Dokumente")) {
-                BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                BarCloseItem { dismiss() }
             }
             .photosPicker(isPresented: $pickingLibrary, selection: $photoItem, matching: .images, preferredItemEncoding: .compatible)
             .fullScreenCover(isPresented: $takesPhoto) {
@@ -153,7 +153,7 @@ struct DocumentEditor: View {
             .background(Palette.paper)
             .glassBar(isNew ? String(localized: "Neues Dokument") : String(localized: "Dokument")) {
                 BarTextItem(title: String(localized: "Abbrechen"), cancel: true) { if hasChanges { confirmsDiscard = true } else { dismiss() } }
-                BarTextItem(title: String(localized: "Sichern")) { save() }
+                BarTextItem(title: String(localized: "Sichern"), icon: "haken") { save() }
             }
             .onAppear {
                 guard opened == nil else { return }

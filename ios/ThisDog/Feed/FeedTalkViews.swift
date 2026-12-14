@@ -209,7 +209,7 @@ struct FeedThreadSheet: View {
             .background(Palette.paper)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
             .glassBar(replies.isEmpty ? String(localized: "Kommentare") : FeedText.replies(replies.count)) {
-                BarTextItem(title: String(localized: "Fertig")) {
+                BarCloseItem {
                     if EventTalk.isPending(draft) { confirmsDiscard = true } else { dismiss() }
                 }
             }

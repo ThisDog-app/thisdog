@@ -151,9 +151,9 @@ struct SupportSheet: View {
                     BarTextItem(title: String(localized: "Abbrechen"), cancel: true) {
                         if hasChanges { confirmsDiscard = true } else { dismiss() }
                     }
-                    BarTextItem(title: String(localized: "Senden"), disabled: !canSend) { Task { await send() } }
+                    BarTextItem(title: String(localized: "Senden"), disabled: !canSend, icon: "senden") { Task { await send() } }
                 } else {
-                    BarTextItem(title: String(localized: "Fertig")) { dismiss() }
+                    BarCloseItem { dismiss() }
                 }
             }
         }

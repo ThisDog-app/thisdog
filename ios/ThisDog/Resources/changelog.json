@@ -3,6 +3,17 @@
   "releases": [
     {
       "date": "2026-12-14",
+      "ios": 26,
+      "items": [
+        "Eine Runde lässt sich jetzt auf jedem Gerät steuern: Läuft sie auf der Watch, zeigt das iPhone Zeit und Strecke und kann pausieren, abschließen oder abbrechen.",
+        "Einchecken auf der Watch, auch mitten in der Runde: Ist ein Ort in der Nähe, tippt die Watch kurz ans Handgelenk und bietet „Einchecken“ an.",
+        "„Neues“ auf der Watch: Berichte und Runden lesen, mit Herz oder anderen Emojis reagieren und kommentieren – per Diktat, mit kurzen Sätzen oder Stickern.",
+        "Das Widget zeigt, was heute erledigt ist und von wem, etwa „Füttern 6:24 · Anna“. Die Woche läuft als Leine darüber, neu gibt es auch ein großes Widget mit dem letzten Bericht.",
+        "Schönere Komplikation auf der Watch: ein Ring für heute und das Nächste, was offen ist."
+      ]
+    },
+    {
+      "date": "2026-12-14",
       "ios": 25,
       "android": "1.22",
       "items": [
