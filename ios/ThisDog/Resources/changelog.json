@@ -2,6 +2,13 @@
   "beta": true,
   "releases": [
     {
+      "date": "2026-12-17",
+      "ios": 28,
+      "items": [
+        "Behoben: Drei Tage nach einem Update stürzte die App beim Öffnen der Startseite ab."
+      ]
+    },
+    {
       "date": "2026-12-14",
       "ios": 27,
       "items": [

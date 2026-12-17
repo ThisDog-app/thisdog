@@ -79,4 +79,16 @@ struct ChangelogTests {
         log.beta = false
         #expect(!WhatsNew.needsHint(log, installed: newest, seen: nil))
     }
+
+    /// Nach drei Tagen gilt die Fassung als gesehen – ohne `hintPending` anzufassen. Das lief beim Start der App mitten
+    /// in dessen Initialisierung und brachte sie zum Absturz (rekursives Lock, Bau 27).
+    @MainActor @Test func hinweisLaeuftNachDreiTagenAbOhneAbsturz() throws {
+        guard WhatsNew.isVisible, let log = WhatsNew.changelog, log.entry(installed: WhatsNew.installed) != nil else { return }
+        let defaults = try #require(UserDefaults(suiteName: "test.wasIstNeu.\(UUID().uuidString)"))
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        defaults.set("\(WhatsNew.installed):\(Int(now.timeIntervalSince1970 - WhatsNew.hintLifetime - 60))", forKey: "wasIstNeu.hinweisSeit")
+        #expect(!WhatsNew.shouldHint(now: now, defaults: defaults))
+        #expect(defaults.object(forKey: "wasIstNeu.gesehen") as? Int == WhatsNew.installed)
+        #expect(defaults.string(forKey: "wasIstNeu.hinweisSeit") == nil)
+    }
 }

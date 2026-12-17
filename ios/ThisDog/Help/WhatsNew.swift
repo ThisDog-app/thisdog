@@ -77,7 +77,9 @@ enum WhatsNew {
         let mark = "\(installed)"
         if let since = defaults.string(forKey: hintKey)?.split(separator: ":"), since.count == 2, String(since[0]) == mark,
            let start = TimeInterval(since[1]) {
-            if now.timeIntervalSince1970 - start > hintLifetime { markSeen(defaults: defaults); return false }
+            // Nicht `markSeen`: Das setzt `hintPending`, und dessen Startwert entsteht gerade hier – ein Zugriff von innen
+            // heraus sperrt rekursiv und bringt die App beim Start zum Absturz.
+            if now.timeIntervalSince1970 - start > hintLifetime { storeSeen(defaults: defaults); return false }
         } else {
             defaults.set("\(mark):\(Int(now.timeIntervalSince1970))", forKey: hintKey)
         }
@@ -95,6 +97,11 @@ enum WhatsNew {
 
     static func markSeen(defaults: UserDefaults = .standard) {
         hintPending = false
+        storeSeen(defaults: defaults)
+    }
+
+    /// Die Fassung gilt als gesehen – ohne `hintPending` anzufassen.
+    private static func storeSeen(defaults: UserDefaults) {
         defaults.set(installed, forKey: seenKey)
         defaults.removeObject(forKey: hintKey)
     }
